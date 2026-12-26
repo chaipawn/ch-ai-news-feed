@@ -5,6 +5,8 @@ description = "A news feed for people and agents"
 requires-python = ">=3.14"
 dependencies = [
     "beautifulsoup4~=4.15.0",
+    "httpcore~=1.0.9",
+    "httpx~=0.29.0",
     "lxml~=6.2.0",
 ]
 
@@ -24,6 +26,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 extend-select = ["ANN", "ASYNC", "B", "I", "UP"]
