@@ -1,7 +1,7 @@
 import asyncio
 import math
 import ssl
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -54,14 +54,14 @@ class FakeClock:
     async def sleep(self, seconds: float) -> None:
         wake_at = self.elapsed + seconds
         deadline = self._deadlines.get(asyncio.current_task(), math.inf)
-        if wake_at > deadline:
+        if wake_at >= deadline:
             self.elapsed = max(self.elapsed, deadline)
             raise TimeoutError
         await asyncio.sleep(0)
         self.elapsed = max(self.elapsed, wake_at)
 
     @asynccontextmanager
-    async def timeout(self, seconds: float) -> AsyncIterator[None]:
+    async def timeout(self, seconds: float) -> AsyncGenerator[None]:
         task = asyncio.current_task()
         outer = self._deadlines.get(task, math.inf)
         self._deadlines[task] = min(outer, self.elapsed + seconds)

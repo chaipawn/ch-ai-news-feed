@@ -289,7 +289,8 @@ async def test_stops_a_page_that_drips_for_over_fifteen_seconds(internet: FakeIn
     failure = await failure_of(internet, "http://news.example/a")
 
     assert failure.kind == FailureKind.TIMEOUT
-    assert internet.clock.elapsed == 15
+    first, second, *_ = internet.requested("http://news.example/a")
+    assert second.started_at - first.started_at == 15
 
 
 async def test_accepts_a_slow_page_that_finishes_in_time(internet: FakeInternet) -> None:

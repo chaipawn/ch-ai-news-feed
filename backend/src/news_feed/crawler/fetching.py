@@ -1,5 +1,7 @@
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import override
 
 import httpcore
@@ -9,6 +11,7 @@ from news_feed.crawler.addresses import is_public
 from news_feed.crawler.bodies import ACCEPTED_ENCODING, read_body
 from news_feed.crawler.models import CrawlError, FailureKind
 from news_feed.crawler.outside_world import Clock, Network
+from news_feed.crawler.pacing import Pacer
 
 USER_AGENT = "news-feed-crawler/0.1"
 REQUEST_HEADERS = {
@@ -18,6 +21,10 @@ REQUEST_HEADERS = {
 }
 MAX_REDIRECTS = 5
 MAX_RESPONSE_SECONDS = 15
+MIN_GAP_SECONDS = 2
+MAX_RETRIES = 2
+MAX_WAIT_SECONDS = 60
+TEMPORARY_STATUSES = {429, 503}
 ALLOWED_PORTS = {"http": 80, "https": 443}
 
 
@@ -31,20 +38,36 @@ class FetchedResponse:
 class Fetcher:
     def __init__(self, network: Network, clock: Clock) -> None:
         self._clock = clock
+        self._pacer = Pacer(clock)
         self._transport = _PublicOnlyTransport(network, clock)
 
     async def fetch(self, url: str) -> FetchedResponse:
         target = _parse(url)
         for _ in range(MAX_REDIRECTS + 1):
             _require_allowed(target)
-            response = await self._request(target)
+            response = await self._request_politely(target)
             if isinstance(response, FetchedResponse):
                 return response
             target = response
         raise CrawlError(FailureKind.HTTP_ERROR, f"More than {MAX_REDIRECTS} redirects")
 
-    async def _request(self, url: httpx.URL) -> FetchedResponse | httpx.URL:
+    async def _request_politely(self, url: httpx.URL) -> FetchedResponse | httpx.URL:
         """Return the response, or the address it redirects to."""
+        retries_left = MAX_RETRIES
+        while True:
+            async with self._pacer.turn(url.host, MIN_GAP_SECONDS):
+                try:
+                    return await self._request(url)
+                except CrawlError as failure:
+                    wait = failure.retry_after_seconds or 0
+                    if not _is_temporary(failure) or wait > MAX_WAIT_SECONDS:
+                        raise
+                    self._pacer.postpone(url.host, wait)
+                    if retries_left == 0:
+                        raise
+            retries_left -= 1
+
+    async def _request(self, url: httpx.URL) -> FetchedResponse | httpx.URL:
         try:
             async with self._clock.timeout(MAX_RESPONSE_SECONDS):
                 return await self._send(url)
@@ -63,14 +86,39 @@ class Fetcher:
             if response.has_redirect_location:
                 return _parse(response.headers["Location"], base=url)
             if not response.is_success:
-                raise CrawlError(
-                    FailureKind.HTTP_ERROR,
-                    f"{url.host} answered with status {response.status_code}",
-                    status=response.status_code,
-                )
+                raise self._status_failure(url, response)
             return FetchedResponse(url, _media_type(response), await read_body(response))
         finally:
             await response.aclose()
+
+    def _status_failure(self, url: httpx.URL, response: httpx.Response) -> CrawlError:
+        message = f"{url.host} answered with status {response.status_code}"
+        wait = _retry_after_seconds(response, self._clock.now())
+        if wait is not None:
+            message += f" and asked for a wait of {wait:.0f} seconds"
+        return CrawlError(
+            FailureKind.HTTP_ERROR,
+            message,
+            status=response.status_code,
+            retry_after_seconds=wait,
+        )
+
+
+def _is_temporary(failure: CrawlError) -> bool:
+    return failure.kind == FailureKind.TIMEOUT or failure.status in TEMPORARY_STATUSES
+
+
+def _retry_after_seconds(response: httpx.Response, now: datetime) -> float | None:
+    value = response.headers.get("Retry-After", "").strip()
+    if value.isascii() and value.isdigit():
+        return float(value)
+    try:
+        retry_at = parsedate_to_datetime(value)
+    except ValueError, OverflowError:
+        return None
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=UTC)
+    return max(0.0, (retry_at - now).total_seconds())
 
 
 def _media_type(response: httpx.Response) -> str | None:
