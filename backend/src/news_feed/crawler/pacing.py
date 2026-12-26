@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 
 from news_feed.crawler.outside_world import Clock
 
+MAX_WAIT_SECONDS = 60
+
 
 @dataclass
 class _HostQueue:

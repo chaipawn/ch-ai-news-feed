@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -11,7 +11,8 @@ from news_feed.crawler.addresses import is_public
 from news_feed.crawler.bodies import ACCEPTED_ENCODING, read_body
 from news_feed.crawler.models import CrawlError, FailureKind
 from news_feed.crawler.outside_world import Clock, Network
-from news_feed.crawler.pacing import Pacer
+from news_feed.crawler.pacing import MAX_WAIT_SECONDS, Pacer
+from news_feed.crawler.robots import RobotsGate
 
 USER_AGENT = "news-feed-crawler/0.1"
 REQUEST_HEADERS = {
@@ -23,7 +24,6 @@ MAX_REDIRECTS = 5
 MAX_RESPONSE_SECONDS = 15
 MIN_GAP_SECONDS = 2
 MAX_RETRIES = 2
-MAX_WAIT_SECONDS = 60
 TEMPORARY_STATUSES = {429, 503}
 ALLOWED_PORTS = {"http": 80, "https": 443}
 
@@ -39,23 +39,37 @@ class Fetcher:
     def __init__(self, network: Network, clock: Clock) -> None:
         self._clock = clock
         self._pacer = Pacer(clock)
+        self._robots = RobotsGate(USER_AGENT, clock, self._read_robots_txt)
         self._transport = _PublicOnlyTransport(network, clock)
 
     async def fetch(self, url: str) -> FetchedResponse:
-        target = _parse(url)
+        return await self._follow(_parse(url), self._robots.required_delay)
+
+    async def _read_robots_txt(self, url: httpx.URL) -> bytes:
+        async def no_delay(_: httpx.URL) -> float:
+            return 0
+
+        return (await self._follow(url, no_delay)).content
+
+    async def _follow(
+        self, url: httpx.URL, required_delay: Callable[[httpx.URL], Awaitable[float]]
+    ) -> FetchedResponse:
         for _ in range(MAX_REDIRECTS + 1):
-            _require_allowed(target)
-            response = await self._request_politely(target)
+            _require_allowed(url)
+            gap = max(MIN_GAP_SECONDS, await required_delay(url))
+            response = await self._request_politely(url, gap)
             if isinstance(response, FetchedResponse):
                 return response
-            target = response
+            url = response
         raise CrawlError(FailureKind.HTTP_ERROR, f"More than {MAX_REDIRECTS} redirects")
 
-    async def _request_politely(self, url: httpx.URL) -> FetchedResponse | httpx.URL:
+    async def _request_politely(
+        self, url: httpx.URL, gap_seconds: float
+    ) -> FetchedResponse | httpx.URL:
         """Return the response, or the address it redirects to."""
         retries_left = MAX_RETRIES
         while True:
-            async with self._pacer.turn(url.host, MIN_GAP_SECONDS):
+            async with self._pacer.turn(url.host, gap_seconds):
                 try:
                     return await self._request(url)
                 except CrawlError as failure:

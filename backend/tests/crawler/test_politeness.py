@@ -193,3 +193,181 @@ async def test_stops_at_once_when_asked_to_wait_over_a_minute(
     assert failure.retry_after_seconds is not None
     assert failure.retry_after_seconds > 60
     assert len(internet.requested(A)) == 1
+
+
+ROBOTS = "https://news.example/robots.txt"
+
+
+def robots(*lines: str) -> Reply:
+    return Reply(body="\n".join(lines).encode(), headers={"Content-Type": "text/plain"})
+
+
+async def test_never_requests_a_page_that_robots_txt_disallows(internet: FakeInternet) -> None:
+    internet.add_page(ROBOTS, robots("User-agent: *", "Disallow: /a"))
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.kind == FailureKind.ROBOTS_DISALLOWED
+    assert internet.requested(A) == []
+
+
+async def test_never_follows_a_redirect_to_a_disallowed_page(internet: FakeInternet) -> None:
+    internet.add_page(A, redirect(OTHER_HOST))
+    internet.add_page("https://other.example/robots.txt", robots("User-agent: *", "Disallow: /a"))
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.kind == FailureKind.ROBOTS_DISALLOWED
+    assert internet.requested(OTHER_HOST) == []
+
+
+async def test_follows_rules_written_for_this_crawler(internet: FakeInternet) -> None:
+    internet.add_page(
+        ROBOTS,
+        robots("User-agent: *", "Allow: /", "", "User-agent: news-feed-crawler", "Disallow: /"),
+    )
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.kind == FailureKind.ROBOTS_DISALLOWED
+
+
+@pytest.mark.parametrize(
+    ("path", "allowed"),
+    [
+        ("/news/1", True),
+        ("/news/1?print=1", False),
+        ("/files/report.pdf", False),
+        ("/files/report.pdf#page=2", False),
+        ("/files/report.pdf.html", True),
+        ("/private/1", False),
+        ("/private/open/1", True),
+    ],
+)
+async def test_understands_wildcards_and_prefers_the_longest_match(
+    internet: FakeInternet, path: str, allowed: bool
+) -> None:
+    internet.add_page(
+        ROBOTS,
+        robots(
+            "User-agent: *",
+            "Disallow: /*?print=",
+            "Disallow: /*.pdf$",
+            "Allow: /private/open/",
+            "Disallow: /private/",
+        ),
+    )
+    url = f"https://news.example{path}"
+    internet.add_page(url.partition("#")[0], FOUND)
+
+    if allowed:
+        assert (await fetch(internet.crawler(), url)).content == b"hello"
+    else:
+        assert (await failure_of(internet.crawler(), url)).kind == FailureKind.ROBOTS_DISALLOWED
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410])
+async def test_allows_crawling_when_robots_txt_gives_a_4xx(
+    internet: FakeInternet, status: int
+) -> None:
+    internet.add_page(ROBOTS, Reply(status))
+
+    page = await fetch(internet.crawler(), A)
+
+    assert page.content == b"hello"
+
+
+@pytest.mark.parametrize("status", [500, 503])
+async def test_skips_the_site_when_robots_txt_gives_a_5xx(
+    internet: FakeInternet, status: int
+) -> None:
+    internet.add_page(ROBOTS, Reply(status))
+    crawler = internet.crawler()
+
+    failures = [await failure_of(crawler, A), await failure_of(crawler, B)]
+
+    assert [failure.kind for failure in failures] == [FailureKind.UNREACHABLE] * 2
+    assert {request.url for request in internet.requests} == {ROBOTS}
+
+
+async def test_skips_the_site_when_robots_txt_never_arrives(internet: FakeInternet) -> None:
+    internet.add_page(ROBOTS, Reply(body=b"xx", piece_size=1, seconds_per_piece=20))
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.kind == FailureKind.UNREACHABLE
+    assert internet.requested(A) == []
+
+
+async def test_stops_at_once_when_robots_txt_asks_for_a_wait_over_a_minute(
+    internet: FakeInternet,
+) -> None:
+    internet.add_page(ROBOTS, Reply(429, headers={"Retry-After": "3600"}))
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.retry_after_seconds == 3600
+    assert len(internet.requests) == 1
+
+
+async def test_refuses_robots_txt_that_redirects_to_an_internal_address(
+    internet: FakeInternet,
+) -> None:
+    internet.add_page(ROBOTS, redirect("http://169.254.169.254/robots.txt"))
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.kind == FailureKind.BLOCKED_ADDRESS
+    assert {address for address, _ in internet.connections} == {"93.184.216.34"}
+
+
+async def test_reads_robots_txt_through_a_redirect(internet: FakeInternet) -> None:
+    internet.add_page(ROBOTS, redirect("https://other.example/rules.txt"))
+    internet.add_page("https://other.example/rules.txt", robots("User-agent: *", "Disallow: /a"))
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.kind == FailureKind.ROBOTS_DISALLOWED
+
+
+@pytest.mark.parametrize(("crawl_delay", "gap"), [("5", 5), ("60", 60), ("1", 2), ("soon", 2)])
+async def test_lengthens_the_gap_to_the_crawl_delay_when_it_is_longer(
+    internet: FakeInternet, crawl_delay: str, gap: float
+) -> None:
+    internet.add_page(ROBOTS, robots("User-agent: *", f"Crawl-delay: {crawl_delay}"))
+    crawler = internet.crawler()
+
+    await fetch(crawler, A)
+    await fetch(crawler, B)
+
+    assert start_of(internet, B) - start_of(internet, A) == gap
+
+
+async def test_treats_a_crawl_delay_over_a_minute_as_a_refusal(internet: FakeInternet) -> None:
+    internet.add_page(ROBOTS, robots("User-agent: *", "Crawl-delay: 61"))
+
+    failure = await failure_of(internet.crawler(), A)
+
+    assert failure.kind == FailureKind.ROBOTS_DISALLOWED
+    assert internet.requested(A) == []
+
+
+async def test_asks_for_robots_txt_once_when_callers_run_at_once(internet: FakeInternet) -> None:
+    crawler = internet.crawler()
+
+    await asyncio.gather(fetch(crawler, A), fetch(crawler, B))
+
+    assert len(internet.requested(ROBOTS)) == 1
+
+
+@pytest.mark.parametrize(("minutes", "requests"), [(9, 1), (11, 2)])
+async def test_asks_for_robots_txt_again_after_ten_minutes(
+    internet: FakeInternet, minutes: int, requests: int
+) -> None:
+    crawler = internet.crawler()
+
+    await fetch(crawler, A)
+    await internet.clock.sleep(minutes * 60)
+    await fetch(crawler, B)
+
+    assert len(internet.requested(ROBOTS)) == requests

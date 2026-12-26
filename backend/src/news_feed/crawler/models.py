@@ -4,6 +4,7 @@ from enum import StrEnum
 
 class FailureKind(StrEnum):
     BLOCKED_ADDRESS = "blocked_address"
+    ROBOTS_DISALLOWED = "robots_disallowed"
     TIMEOUT = "timeout"
     UNREACHABLE = "unreachable"
     HTTP_ERROR = "http_error"
@@ -23,6 +24,9 @@ class CrawlError(Exception):
         self.kind = kind
         self.status = status
         self.retry_after_seconds = retry_after_seconds
+
+    def copy(self) -> CrawlError:
+        return CrawlError(self.kind, str(self), self.status, self.retry_after_seconds)
 
 
 @dataclass(frozen=True)

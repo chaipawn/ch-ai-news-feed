@@ -8,6 +8,7 @@ dependencies = [
     "httpcore~=1.0.9",
     "httpx~=0.29.0",
     "lxml~=6.2.0",
+    "protego~=0.7.0",
 ]
 
 [build-system]
