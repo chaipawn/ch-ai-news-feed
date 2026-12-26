@@ -357,3 +357,18 @@ async def test_accepts_xhtml_and_pages_without_a_content_type(
     page = await internet.crawler().fetch_article(ArticleLink("http://news.example/a"))
 
     assert page.content == b"hello"
+
+
+async def test_refuses_a_malformed_host_name(internet: FakeInternet) -> None:
+    failure = await failure_of(internet, "http://xn--a/")
+
+    assert failure.kind == FailureKind.BLOCKED_ADDRESS
+    assert internet.connections == []
+
+
+async def test_refuses_a_redirect_to_a_malformed_host_name(internet: FakeInternet) -> None:
+    internet.add_page("https://news.example/a", redirect("http://xn--a/"))
+
+    failure = await failure_of(internet, "https://news.example/a")
+
+    assert failure.kind == FailureKind.BLOCKED_ADDRESS

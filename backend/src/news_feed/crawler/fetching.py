@@ -145,13 +145,17 @@ def _media_type(response: httpx.Response) -> str | None:
 
 def _parse(url: str, base: httpx.URL | None = None) -> httpx.URL:
     try:
-        return base.join(url) if base else httpx.URL(url)
-    except httpx.InvalidURL as error:
+        parsed = base.join(url) if base else httpx.URL(url)
+        has_host = bool(parsed.host)
+    except (httpx.InvalidURL, UnicodeError) as error:
         raise CrawlError(FailureKind.BLOCKED_ADDRESS, f"Not a valid URL: {error}") from error
+    if not has_host:
+        raise CrawlError(FailureKind.BLOCKED_ADDRESS, "The URL has no host name")
+    return parsed
 
 
 def _require_allowed(url: httpx.URL) -> None:
-    if url.scheme not in ALLOWED_PORTS or not url.host:
+    if url.scheme not in ALLOWED_PORTS:
         raise CrawlError(FailureKind.BLOCKED_ADDRESS, "Only http and https URLs are allowed")
     if url.port is not None and url.port not in ALLOWED_PORTS.values():
         raise CrawlError(FailureKind.BLOCKED_ADDRESS, "Only ports 80 and 443 are allowed")
