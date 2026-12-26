@@ -32,6 +32,7 @@ ALLOWED_PORTS = {"http": 80, "https": 443}
 class FetchedResponse:
     url: httpx.URL
     media_type: str | None
+    charset: str | None
     content: bytes
 
 
@@ -101,7 +102,9 @@ class Fetcher:
                 return _parse(response.headers["Location"], base=url)
             if not response.is_success:
                 raise self._status_failure(url, response)
-            return FetchedResponse(url, _media_type(response), await read_body(response))
+            return FetchedResponse(
+                url, _media_type(response), response.charset_encoding, await read_body(response)
+            )
         finally:
             await response.aclose()
 

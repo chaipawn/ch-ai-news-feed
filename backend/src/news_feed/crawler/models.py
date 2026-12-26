@@ -10,6 +10,7 @@ class FailureKind(StrEnum):
     HTTP_ERROR = "http_error"
     TOO_LARGE = "too_large"
     NOT_PARSEABLE = "not_parseable"
+    MISSING_TITLE = "missing_title"
 
 
 class CrawlError(Exception):
@@ -39,3 +40,28 @@ class ArticlePage:
     link: ArticleLink
     url: str
     content: bytes
+    charset: str | None
+
+
+class FieldSource(StrEnum):
+    JSON_LD = "json_ld"
+    META = "meta"
+    PAGE = "page"
+
+
+@dataclass(frozen=True)
+class Extracted[T]:
+    value: T
+    source: FieldSource
+
+
+@dataclass(frozen=True)
+class ExtractedArticle:
+    url: str
+    canonical_url: Extracted[str] | None
+    title: Extracted[str]
+    excerpt: Extracted[str] | None
+    author: Extracted[str] | None
+    section: Extracted[str] | None
+    tags: Extracted[tuple[str, ...]] | None
+    image_url: Extracted[str] | None

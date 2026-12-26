@@ -1,6 +1,14 @@
+from news_feed.crawler.extraction import extract_article
 from news_feed.crawler.fetching import Fetcher
-from news_feed.crawler.models import ArticleLink, ArticlePage, CrawlError, FailureKind
+from news_feed.crawler.models import (
+    ArticleLink,
+    ArticlePage,
+    CrawlError,
+    ExtractedArticle,
+    FailureKind,
+)
 from news_feed.crawler.outside_world import Clock, Network, SystemClock, SystemNetwork
+from news_feed.crawler.rules import SourceRules
 
 READABLE_PAGE_TYPES = {None, "text/html", "application/xhtml+xml"}
 
@@ -15,4 +23,12 @@ class Crawler:
             raise CrawlError(
                 FailureKind.NOT_PARSEABLE, f"Expected a web page, got {response.media_type}"
             )
-        return ArticlePage(link=link, url=str(response.url), content=response.content)
+        return ArticlePage(
+            link=link,
+            url=str(response.url),
+            content=response.content,
+            charset=response.charset,
+        )
+
+    def extract(self, page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
+        return extract_article(page)
