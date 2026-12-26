@@ -1,4 +1,5 @@
 import asyncio
+import math
 import ssl
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -19,6 +20,8 @@ class Reply:
     status: int = 200
     body: bytes = b""
     headers: Mapping[str, str] = field(default_factory=lambda: HTML)
+    piece_size: int = 65536
+    seconds_per_piece: float = 0
 
 
 NOT_FOUND = Reply(404)
@@ -50,8 +53,8 @@ class FakeClock:
 
     async def sleep(self, seconds: float) -> None:
         wake_at = self.elapsed + seconds
-        deadline = self._deadlines.get(asyncio.current_task())
-        if deadline is not None and wake_at > deadline:
+        deadline = self._deadlines.get(asyncio.current_task(), math.inf)
+        if wake_at > deadline:
             self.elapsed = max(self.elapsed, deadline)
             raise TimeoutError
         await asyncio.sleep(0)
@@ -60,11 +63,12 @@ class FakeClock:
     @asynccontextmanager
     async def timeout(self, seconds: float) -> AsyncIterator[None]:
         task = asyncio.current_task()
-        self._deadlines[task] = self.elapsed + seconds
+        outer = self._deadlines.get(task, math.inf)
+        self._deadlines[task] = min(outer, self.elapsed + seconds)
         try:
             yield
         finally:
-            del self._deadlines[task]
+            self._deadlines[task] = outer
 
 
 class FakeInternet:
@@ -74,6 +78,9 @@ class FakeInternet:
         self.clock = FakeClock()
         self.connections: list[tuple[str, int]] = []
         self.requests: list[SeenRequest] = []
+        self.bytes_sent = 0
+        self.refusing_addresses: set[str] = set()
+        self.silent_addresses: set[str] = set()
         self._addresses: dict[str, list[str]] = {}
         self._certificate_names: dict[str, str] = {}
         self._replies: dict[str, list[Reply]] = {}
@@ -109,6 +116,10 @@ class FakeInternet:
 
     async def connect(self, address: str, port: int) -> httpcore.AsyncNetworkStream:
         self.connections.append((address, port))
+        if address in self.refusing_addresses:
+            raise httpcore.ConnectError("Connection refused")
+        if address in self.silent_addresses:
+            await self.clock.sleep(3600)
         return _FakeConnection(self, address)
 
     def certificate_name(self, address: str) -> str | None:
@@ -127,6 +138,7 @@ class _FakeConnection(httpcore.AsyncNetworkStream):
         self._scheme = "http"
         self._received = b""
         self._outgoing: list[bytes] = []
+        self._seconds_per_piece = 0.0
 
     @override
     async def start_tls(
@@ -151,7 +163,12 @@ class _FakeConnection(httpcore.AsyncNetworkStream):
 
     @override
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        return self._outgoing.pop(0) if self._outgoing else b""
+        if not self._outgoing:
+            return b""
+        await self._internet.clock.sleep(self._seconds_per_piece)
+        piece = self._outgoing.pop(0)
+        self._internet.bytes_sent += len(piece)
+        return piece
 
     async def aclose(self) -> None:
         self._outgoing = []
@@ -169,4 +186,7 @@ class _FakeConnection(httpcore.AsyncNetworkStream):
         )
         head = [f"HTTP/1.1 {reply.status} Reply", "Connection: close"]
         head += [f"{name}: {value}" for name, value in reply.headers.items()]
-        return ["\r\n".join([*head, "", ""]).encode("ascii"), *([reply.body] if reply.body else [])]
+        self._seconds_per_piece = reply.seconds_per_piece
+        starts = range(0, len(reply.body), reply.piece_size)
+        pieces = [reply.body[start : start + reply.piece_size] for start in starts]
+        return ["\r\n".join([*head, "", ""]).encode("ascii"), *pieces]

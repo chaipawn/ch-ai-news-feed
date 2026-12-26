@@ -1,6 +1,8 @@
+import gzip
+
 import pytest
 
-from crawler.fake_internet import FakeInternet, Reply, redirect
+from crawler.fake_internet import HTML, FakeInternet, Reply, redirect
 from news_feed.crawler import ArticleLink, CrawlError, FailureKind
 
 INTERNAL_ADDRESSES = {
@@ -215,3 +217,142 @@ async def test_identifies_itself_as_a_crawler(internet: FakeInternet) -> None:
 
     (request,) = internet.requested("http://news.example/a")
     assert request.headers["user-agent"] == "news-feed-crawler/0.1"
+
+
+FIVE_MEGABYTES = 5 * 1024 * 1024
+GZIPPED = {**HTML, "Content-Encoding": "gzip"}
+
+
+async def test_accepts_a_page_of_exactly_five_megabytes(internet: FakeInternet) -> None:
+    internet.add_page("http://news.example/a", Reply(body=b"x" * FIVE_MEGABYTES))
+
+    page = await internet.crawler().fetch_article(ArticleLink("http://news.example/a"))
+
+    assert len(page.content) == FIVE_MEGABYTES
+
+
+async def test_stops_reading_a_page_over_five_megabytes(internet: FakeInternet) -> None:
+    internet.add_page("http://news.example/a", Reply(body=b"x" * 4 * FIVE_MEGABYTES))
+
+    failure = await failure_of(internet, "http://news.example/a")
+
+    assert failure.kind == FailureKind.TOO_LARGE
+    assert internet.bytes_sent < 1.1 * FIVE_MEGABYTES
+
+
+async def test_stops_a_small_compressed_page_that_expands_past_five_megabytes(
+    internet: FakeInternet,
+) -> None:
+    bomb = gzip.compress(b"x" * (FIVE_MEGABYTES + 1))
+    internet.add_page("http://news.example/a", Reply(body=bomb, headers=GZIPPED))
+
+    failure = await failure_of(internet, "http://news.example/a")
+
+    assert len(bomb) < 10_000
+    assert failure.kind == FailureKind.TOO_LARGE
+
+
+async def test_reads_a_compressed_page(internet: FakeInternet) -> None:
+    body = gzip.compress(b"<h1>Hello</h1>")
+    internet.add_page("http://news.example/a", Reply(body=body, headers=GZIPPED, piece_size=5))
+
+    page = await internet.crawler().fetch_article(ArticleLink("http://news.example/a"))
+
+    assert page.content == b"<h1>Hello</h1>"
+
+
+@pytest.mark.parametrize(
+    ("body", "encoding"),
+    [
+        (b"not compressed", "gzip"),
+        (gzip.compress(b"<h1>Hello</h1>")[:-10], "gzip"),
+        (gzip.compress(gzip.compress(b"<h1>Hello</h1>")), "gzip, gzip"),
+        (b"unknown", "br"),
+    ],
+    ids=["corrupt", "cut short", "compressed twice", "not asked for"],
+)
+async def test_reports_a_page_it_cannot_decompress(
+    internet: FakeInternet, body: bytes, encoding: str
+) -> None:
+    headers = {**HTML, "Content-Encoding": encoding}
+    internet.add_page("http://news.example/a", Reply(body=body, headers=headers))
+
+    failure = await failure_of(internet, "http://news.example/a")
+
+    assert failure.kind == FailureKind.NOT_PARSEABLE
+
+
+async def test_stops_a_page_that_drips_for_over_fifteen_seconds(internet: FakeInternet) -> None:
+    drip = Reply(body=b"x" * 100, piece_size=1, seconds_per_piece=1)
+    internet.add_page("http://news.example/a", drip)
+
+    failure = await failure_of(internet, "http://news.example/a")
+
+    assert failure.kind == FailureKind.TIMEOUT
+    assert internet.clock.elapsed == 15
+
+
+async def test_accepts_a_slow_page_that_finishes_in_time(internet: FakeInternet) -> None:
+    slow = Reply(body=b"x" * 10, piece_size=1, seconds_per_piece=1)
+    internet.add_page("http://news.example/a", slow)
+
+    page = await internet.crawler().fetch_article(ArticleLink("http://news.example/a"))
+
+    assert page.content == b"x" * 10
+
+
+async def test_reports_a_name_that_does_not_exist(internet: FakeInternet) -> None:
+    failure = await failure_of(internet, "http://missing.example/")
+
+    assert failure.kind == FailureKind.UNREACHABLE
+
+
+async def test_reports_a_refused_connection(internet: FakeInternet) -> None:
+    internet.refusing_addresses.add("93.184.216.34")
+
+    failure = await failure_of(internet, "http://news.example/a")
+
+    assert failure.kind == FailureKind.UNREACHABLE
+
+
+@pytest.mark.parametrize("problem", ["refusing_addresses", "silent_addresses"])
+async def test_tries_the_next_address_when_one_does_not_answer(
+    internet: FakeInternet, problem: str
+) -> None:
+    internet.add_site("two.example", addresses=("93.184.216.35", "93.184.216.36"))
+    internet.add_page("http://two.example/", Reply(body=b"hello"))
+    getattr(internet, problem).add("93.184.216.35")
+
+    page = await internet.crawler().fetch_article(ArticleLink("http://two.example/"))
+
+    assert page.content == b"hello"
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410, 500, 502])
+async def test_reports_an_error_status(internet: FakeInternet, status: int) -> None:
+    internet.add_page("http://news.example/a", Reply(status, body=b"sorry"))
+
+    failure = await failure_of(internet, "http://news.example/a")
+
+    assert failure.kind == FailureKind.HTTP_ERROR
+    assert failure.status == status
+
+
+async def test_reports_an_image_instead_of_a_page(internet: FakeInternet) -> None:
+    image = Reply(body=b"\x89PNG", headers={"Content-Type": "image/png"})
+    internet.add_page("http://news.example/a", image)
+
+    failure = await failure_of(internet, "http://news.example/a")
+
+    assert failure.kind == FailureKind.NOT_PARSEABLE
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "application/xhtml+xml"}])
+async def test_accepts_xhtml_and_pages_without_a_content_type(
+    internet: FakeInternet, headers: dict[str, str]
+) -> None:
+    internet.add_page("http://news.example/a", Reply(body=b"hello", headers=headers))
+
+    page = await internet.crawler().fetch_article(ArticleLink("http://news.example/a"))
+
+    assert page.content == b"hello"

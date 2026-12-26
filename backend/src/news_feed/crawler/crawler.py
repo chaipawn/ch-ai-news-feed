@@ -1,13 +1,18 @@
 from news_feed.crawler.fetching import Fetcher
-from news_feed.crawler.models import ArticleLink, ArticlePage
+from news_feed.crawler.models import ArticleLink, ArticlePage, CrawlError, FailureKind
 from news_feed.crawler.outside_world import Clock, Network, SystemClock, SystemNetwork
+
+READABLE_PAGE_TYPES = {None, "text/html", "application/xhtml+xml"}
 
 
 class Crawler:
     def __init__(self, network: Network | None = None, clock: Clock | None = None) -> None:
-        self._clock = clock or SystemClock()
-        self._fetcher = Fetcher(network or SystemNetwork())
+        self._fetcher = Fetcher(network or SystemNetwork(), clock or SystemClock())
 
     async def fetch_article(self, link: ArticleLink) -> ArticlePage:
         response = await self._fetcher.fetch(link.url)
+        if response.media_type not in READABLE_PAGE_TYPES:
+            raise CrawlError(
+                FailureKind.NOT_PARSEABLE, f"Expected a web page, got {response.media_type}"
+            )
         return ArticlePage(link=link, url=str(response.url), content=response.content)

@@ -4,8 +4,11 @@ from enum import StrEnum
 
 class FailureKind(StrEnum):
     BLOCKED_ADDRESS = "blocked_address"
+    TIMEOUT = "timeout"
     UNREACHABLE = "unreachable"
     HTTP_ERROR = "http_error"
+    TOO_LARGE = "too_large"
+    NOT_PARSEABLE = "not_parseable"
 
 
 class CrawlError(Exception):
