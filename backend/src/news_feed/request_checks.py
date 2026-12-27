@@ -2,6 +2,8 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from news_feed.errors import error_response
+
 EXPECTED_HOSTS = frozenset({"localhost:8000", "127.0.0.1:8000"})
 EXPECTED_ORIGINS = frozenset(f"http://{host}" for host in EXPECTED_HOSTS)
 READING_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -19,14 +21,12 @@ class RequestChecks:
 def _refusal_of(scope: Scope) -> JSONResponse | None:
     headers = Headers(scope=scope)
     if headers.get("host") not in EXPECTED_HOSTS:
-        return _refuse("unexpected_host", "This app only answers requests to its own address.")
+        return error_response(
+            403, "unexpected_host", "This app only answers requests to its own address."
+        )
     changes_data = scope["method"] not in READING_METHODS
     if changes_data and headers.get("origin") not in {None, *EXPECTED_ORIGINS}:
-        return _refuse(
-            "unexpected_origin", "Other websites aren't allowed to change data in this app."
+        return error_response(
+            403, "unexpected_origin", "Other websites aren't allowed to change data in this app."
         )
     return None
-
-
-def _refuse(code: str, message: str) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, "message": message}}, status_code=403)
