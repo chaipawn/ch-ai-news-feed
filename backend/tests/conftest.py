@@ -4,6 +4,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from articles.made_up_articles import FakeClock
 from news_feed.app import create_app
 
 
@@ -23,7 +24,7 @@ def web_app_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 async def client(database_path: Path, web_app_path: Path) -> AsyncGenerator[httpx.AsyncClient]:
-    app = create_app(database_path, web_app_path)
+    app = create_app(database_path, web_app_path, FakeClock().now)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(

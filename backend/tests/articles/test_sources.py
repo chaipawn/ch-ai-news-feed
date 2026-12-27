@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from articles.made_up_articles import FakeClock
 from news_feed.articles import Articles, SourceRef
 from news_feed.database import Database
 
@@ -13,7 +14,7 @@ def path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def articles(path: Path) -> Articles:
-    return Articles(Database(path))
+    return Articles(Database(path), FakeClock().now)
 
 
 def test_lists_no_sources_at_first(articles: Articles) -> None:
@@ -43,6 +44,6 @@ def test_renames_a_source_saved_again(articles: Articles) -> None:
 def test_keeps_sources_after_the_database_is_reopened(articles: Articles, path: Path) -> None:
     articles.put_source(SourceRef(1, "Morning News"))
 
-    reopened = Articles(Database(path))
+    reopened = Articles(Database(path), FakeClock().now)
 
     assert reopened.list_sources() == [SourceRef(1, "Morning News")]

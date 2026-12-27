@@ -14,8 +14,11 @@ class Database:
 
     @contextmanager
     def transaction(self) -> Generator[sqlite3.Connection]:
-        with closing(sqlite3.connect(self._path, autocommit=False)) as connection, connection:
-            yield connection
+        with closing(sqlite3.connect(self._path, autocommit=True)) as connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.autocommit = False
+            with connection:
+                yield connection
 
     def _apply(self, migration: Path) -> None:
         number = _number_of(migration)

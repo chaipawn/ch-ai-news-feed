@@ -1,5 +1,6 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -14,11 +15,11 @@ DATABASE_PATH = Path("data/news-feed.db")
 WEB_APP_PATH = Path("../frontend/dist")
 
 
-def create_app(database_path: Path, web_app_path: Path) -> FastAPI:
+def create_app(database_path: Path, web_app_path: Path, now: Callable[[], datetime]) -> FastAPI:
     @asynccontextmanager
     async def open_database(app: FastAPI) -> AsyncGenerator[None]:
         database_path.parent.mkdir(parents=True, exist_ok=True)
-        app.state.articles = Articles(Database(database_path))
+        app.state.articles = Articles(Database(database_path), now)
         yield
 
     app = FastAPI(title="News feed", lifespan=open_database)
@@ -29,4 +30,8 @@ def create_app(database_path: Path, web_app_path: Path) -> FastAPI:
     return app
 
 
-app = create_app(DATABASE_PATH, WEB_APP_PATH)
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+app = create_app(DATABASE_PATH, WEB_APP_PATH, utc_now)
