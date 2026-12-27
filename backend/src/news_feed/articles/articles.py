@@ -101,25 +101,7 @@ def _add_if_new(
             f"An article link must start with http:// or https://, not {article.url!r}."
         )
     canonical_url = _web_link_or_none(article.canonical_url)
-    published, updated = article.published_at, article.updated_at
-    values = {
-        "source_id": source_id,
-        "url": article.url,
-        "canonical_url": canonical_url,
-        "title": article.title,
-        "excerpt": article.excerpt,
-        "published_at": time_as_text(published.at) if published else None,
-        "published_is_date_only": published.is_date_only if published else None,
-        "updated_at": time_as_text(updated.at) if updated else None,
-        "updated_is_date_only": updated.is_date_only if updated else None,
-        "author": article.author,
-        "section": article.section,
-        "tags": json.dumps(article.tags, ensure_ascii=False),
-        "image_url": _web_link_or_none(article.image_url),
-        "custom": json.dumps(dict(article.custom), ensure_ascii=False),
-        "first_seen_at": time_as_text(first_seen),
-        "sort_time": time_as_text(sort_time(published, first_seen)),
-    }
+    values = _to_values(source_id, article, canonical_url, first_seen)
     inserted = connection.execute(
         f"INSERT INTO articles ({', '.join(values)})"
         f" SELECT {', '.join(f':{name}' for name in values)}"
@@ -145,6 +127,30 @@ def _add_if_new(
 
 def _comparable_links(url: str, canonical_url: str | None) -> list[str]:
     return [comparable_link(link) for link in (url, canonical_url) if link]
+
+
+def _to_values(
+    source_id: int, article: NewArticle, canonical_url: str | None, first_seen: datetime
+) -> dict[str, str | int | None]:
+    published, updated = article.published_at, article.updated_at
+    return {
+        "source_id": source_id,
+        "url": article.url,
+        "canonical_url": canonical_url,
+        "title": article.title,
+        "excerpt": article.excerpt,
+        "published_at": time_as_text(published.at) if published else None,
+        "published_is_date_only": published.is_date_only if published else None,
+        "updated_at": time_as_text(updated.at) if updated else None,
+        "updated_is_date_only": updated.is_date_only if updated else None,
+        "author": article.author,
+        "section": article.section,
+        "tags": json.dumps(article.tags, ensure_ascii=False),
+        "image_url": _web_link_or_none(article.image_url),
+        "custom": json.dumps(dict(article.custom), ensure_ascii=False),
+        "first_seen_at": time_as_text(first_seen),
+        "sort_time": time_as_text(sort_time(published, first_seen)),
+    }
 
 
 def _to_article(row: sqlite3.Row) -> Article:
