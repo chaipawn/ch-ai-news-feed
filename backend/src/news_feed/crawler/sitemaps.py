@@ -17,7 +17,6 @@ from news_feed.crawler.models import (
     FailureKind,
     FieldSource,
 )
-from news_feed.crawler.pacing import MAX_WAIT_SECONDS
 from news_feed.crawler.plain_text import clean, without_markup
 from news_feed.crawler.rules import BuiltInField
 from news_feed.crawler.web_links import absolute_url
@@ -59,7 +58,7 @@ async def list_sitemap(
                 raise CrawlError(FailureKind.NOT_PARSEABLE, f"Expected a sitemap at {url}")
         except CrawlError as failure:
             failures.append(failure)
-            if (failure.retry_after_seconds or 0) > MAX_WAIT_SECONDS:
+            if failure.asks_for_long_wait:
                 break
         else:
             for link in _article_links(child).values():

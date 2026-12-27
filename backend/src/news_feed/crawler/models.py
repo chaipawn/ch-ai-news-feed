@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
+from news_feed.crawler.pacing import MAX_WAIT_SECONDS
 from news_feed.crawler.rules import BuiltInField
 
 
@@ -29,6 +30,10 @@ class CrawlError(Exception):
         self.kind = kind
         self.status = status
         self.retry_after_seconds = retry_after_seconds
+
+    @property
+    def asks_for_long_wait(self) -> bool:
+        return (self.retry_after_seconds or 0) > MAX_WAIT_SECONDS
 
     def copy(self) -> CrawlError:
         return CrawlError(self.kind, str(self), self.status, self.retry_after_seconds)

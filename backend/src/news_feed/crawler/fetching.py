@@ -11,7 +11,7 @@ from news_feed.crawler.addresses import is_public
 from news_feed.crawler.bodies import ACCEPTED_ENCODING, read_body
 from news_feed.crawler.models import CrawlError, FailureKind
 from news_feed.crawler.outside_world import Clock, Network
-from news_feed.crawler.pacing import MAX_WAIT_SECONDS, Pacer
+from news_feed.crawler.pacing import Pacer
 from news_feed.crawler.robots import RobotsGate
 
 USER_AGENT = "news-feed-crawler/0.1"
@@ -82,10 +82,9 @@ class Fetcher:
                 try:
                     return await self._request(url)
                 except CrawlError as failure:
-                    wait = failure.retry_after_seconds or 0
-                    if not _is_temporary(failure) or wait > MAX_WAIT_SECONDS:
+                    if not _is_temporary(failure) or failure.asks_for_long_wait:
                         raise
-                    self._pacer.postpone(url.host, wait)
+                    self._pacer.postpone(url.host, failure.retry_after_seconds or 0)
                     if retries_left == 0:
                         raise
             retries_left -= 1

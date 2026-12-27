@@ -7,7 +7,6 @@ from bs4 import BeautifulSoup
 from news_feed.crawler.decoding import decode_page
 from news_feed.crawler.fetching import FetchedResponse
 from news_feed.crawler.models import Candidate, CrawlError
-from news_feed.crawler.pacing import MAX_WAIT_SECONDS
 from news_feed.crawler.plain_text import clean
 from news_feed.crawler.published_lists import read_published_list
 from news_feed.crawler.rules import SourceRules
@@ -90,7 +89,7 @@ class _Search:
         try:
             return await self._fetch(address)
         except CrawlError as failure:
-            if (failure.retry_after_seconds or 0) > MAX_WAIT_SECONDS:
+            if failure.asks_for_long_wait:
                 self._long_waits[host] = failure
             raise
 

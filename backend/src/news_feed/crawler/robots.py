@@ -82,7 +82,6 @@ class RobotsGate:
 
 
 def _stops_the_crawl_itself(failure: CrawlError) -> bool:
-    asked_for_a_long_wait = (
-        failure.status == 429 and (failure.retry_after_seconds or 0) > MAX_WAIT_SECONDS
+    return failure.kind == FailureKind.BLOCKED_ADDRESS or (
+        failure.status == 429 and failure.asks_for_long_wait
     )
-    return failure.kind == FailureKind.BLOCKED_ADDRESS or asked_for_a_long_wait

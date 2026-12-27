@@ -7,7 +7,6 @@ from dataclasses import asdict
 from datetime import datetime
 
 from news_feed.crawler import ArticleLink, Candidate, Crawler, CrawlError, SourceRules
-from news_feed.crawler.pacing import MAX_WAIT_SECONDS
 
 ARTICLES_TO_SHOW = 3
 
@@ -47,7 +46,7 @@ async def _read_articles(crawler: Crawler, candidate: Candidate) -> list[dict[st
             articles.append(await _read_article(crawler, link, rules))
         except CrawlError as failure:
             articles.append({"url": link.url, "error": failure.kind, "message": str(failure)})
-            if (failure.retry_after_seconds or 0) > MAX_WAIT_SECONDS:
+            if failure.asks_for_long_wait:
                 break
     return articles
 
