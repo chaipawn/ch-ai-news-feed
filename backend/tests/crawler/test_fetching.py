@@ -366,8 +366,11 @@ async def test_refuses_a_malformed_host_name(internet: FakeInternet) -> None:
     assert internet.connections == []
 
 
-async def test_refuses_a_redirect_to_a_malformed_host_name(internet: FakeInternet) -> None:
-    internet.add_page("https://news.example/a", redirect("http://xn--a/"))
+@pytest.mark.parametrize("location", ["http://xn--a/", "https://://::1]/a"])
+async def test_refuses_a_redirect_to_a_malformed_address(
+    internet: FakeInternet, location: str
+) -> None:
+    internet.add_page("https://news.example/a", redirect(location))
 
     failure = await failure_of(internet, "https://news.example/a")
 

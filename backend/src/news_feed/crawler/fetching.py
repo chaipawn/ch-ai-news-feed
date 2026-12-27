@@ -147,7 +147,7 @@ def _parse(url: str, base: httpx.URL | None = None) -> httpx.URL:
     try:
         parsed = base.join(url) if base else httpx.URL(url)
         has_host = bool(parsed.host)
-    except (httpx.InvalidURL, UnicodeError) as error:
+    except (httpx.InvalidURL, ValueError) as error:
         raise CrawlError(FailureKind.BLOCKED_ADDRESS, f"Not a valid URL: {error}") from error
     if not has_host:
         raise CrawlError(FailureKind.BLOCKED_ADDRESS, "The URL has no host name")
