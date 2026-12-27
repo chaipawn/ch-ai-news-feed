@@ -1,3 +1,5 @@
+from zoneinfo import ZoneInfo
+
 from news_feed.crawler.extraction import extract_article
 from news_feed.crawler.feeds import read_feed
 from news_feed.crawler.fetching import Fetcher
@@ -11,6 +13,7 @@ from news_feed.crawler.models import (
 )
 from news_feed.crawler.outside_world import Clock, Network, SystemClock, SystemNetwork
 from news_feed.crawler.rules import SourceRules
+from news_feed.crawler.sitemaps import list_sitemap, parse_sitemap
 
 READABLE_PAGE_TYPES = {None, "text/html", "application/xhtml+xml"}
 
@@ -20,7 +23,11 @@ class Crawler:
         self._fetcher = Fetcher(network or SystemNetwork(), clock or SystemClock())
 
     async def list_articles(self, candidate: Candidate, rules: SourceRules) -> list[ArticleLink]:
-        return read_feed(await self._fetcher.fetch(candidate.url))
+        response = await self._fetcher.fetch(candidate.url)
+        sitemap = parse_sitemap(response)
+        if sitemap is None:
+            return read_feed(response)
+        return await list_sitemap(sitemap, ZoneInfo(rules.timezone), self._fetcher.fetch)
 
     async def fetch_article(self, link: ArticleLink) -> ArticlePage:
         response = await self._fetcher.fetch(link.url)

@@ -3,7 +3,6 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 
 import feedparser
-from bs4 import BeautifulSoup
 
 from news_feed.crawler.decoding import decode_page
 from news_feed.crawler.excerpts import MAX_EXCERPT_CHARACTERS, shorten
@@ -15,7 +14,7 @@ from news_feed.crawler.models import (
     FailureKind,
     FieldSource,
 )
-from news_feed.crawler.plain_text import clean, visible_text
+from news_feed.crawler.plain_text import clean, without_markup
 from news_feed.crawler.rules import BuiltInField
 from news_feed.crawler.web_links import absolute_url
 
@@ -46,21 +45,22 @@ def _parse_entries(text: str) -> list[FeedValues]:
     except Exception as error:
         raise CrawlError(FailureKind.NOT_PARSEABLE, "The feed is damaged") from error
     if not feed.get("version"):
-        raise CrawlError(FailureKind.NOT_PARSEABLE, "Expected an RSS or Atom feed")
+        raise CrawlError(FailureKind.NOT_PARSEABLE, "Expected a feed or a sitemap")
     return feed.entries
 
 
 def _metadata(entry: FeedValues, feed_url: str) -> dict[BuiltInField, Extracted[tuple[str, ...]]]:
     values: dict[BuiltInField, Iterable[str | None]] = {
-        BuiltInField.TITLE: [_plain_text(_text(entry, "title"))],
+        BuiltInField.TITLE: [without_markup(_text(entry, "title"))],
         BuiltInField.EXCERPT: [
-            shorten(_plain_text(_text(entry, "summary")), MAX_EXCERPT_CHARACTERS)
+            shorten(without_markup(_text(entry, "summary")), MAX_EXCERPT_CHARACTERS)
         ],
         BuiltInField.PUBLISHED_AT: [clean(_text(entry, "published"))],
         BuiltInField.UPDATED_AT: [clean(_text(entry, "updated"))],
         BuiltInField.AUTHOR: _author_names(entry),
         BuiltInField.TAGS: [
-            _plain_text(_text(tag, "label") or _text(tag, "term")) for tag in _groups(entry, "tags")
+            without_markup(_text(tag, "label") or _text(tag, "term"))
+            for tag in _groups(entry, "tags")
         ],
         BuiltInField.IMAGE_URL: [absolute_url(feed_url, image) for image in _images(entry)],
     }
@@ -71,8 +71,8 @@ def _metadata(entry: FeedValues, feed_url: str) -> dict[BuiltInField, Extracted[
 def _author_names(entry: FeedValues) -> Iterator[str]:
     """Read the last name from the original text, where feedparser can't split it wrongly."""
     for author in _groups(entry, "authors")[:-1]:
-        yield _plain_text(_text(author, "name"))
-    yield _without_email_address(_plain_text(_text(entry, "author")))
+        yield without_markup(_text(author, "name"))
+    yield _without_email_address(without_markup(_text(entry, "author")))
 
 
 def _without_email_address(author: str) -> str:
@@ -107,8 +107,3 @@ def _text(values: FeedValues, name: str) -> str:
     """Read through a plain dict: feedparser's own answers `published` for a missing `updated`."""
     value = dict(values).get(name)
     return value if isinstance(value, str) else ""
-
-
-def _plain_text(text: str) -> str:
-    has_markup = "<" in text or "&" in text
-    return visible_text(BeautifulSoup(text, "lxml")) if has_markup else clean(text)

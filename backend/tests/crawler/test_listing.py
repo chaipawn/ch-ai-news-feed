@@ -1,3 +1,4 @@
+import gzip
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,8 @@ FEED_URL = "https://www.news.example/news/feed"
 ARTICLE_URL = "https://www.news.example/a/1"
 FEED = FieldSource.FEED
 META = FieldSource.META
+SITEMAP = FieldSource.SITEMAP
+FIVE_MEGABYTES = 5 * 1024 * 1024
 
 
 def rss(*items: str) -> str:
@@ -419,7 +422,7 @@ async def test_a_very_long_word_does_not_hold_up_the_crawler() -> None:
         "Not a feed",
         "<html><body><p>A web page</p></body></html>",
         "<unclosed",
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url>',
         rss(item("<title>&#x110000;</title>")),
         rss(item("<title>&#xD800;</title>")).replace("</rss>", ""),
     ],
@@ -464,3 +467,223 @@ async def test_external_entities_are_not_loaded(tmp_path: Path) -> None:
 
     assert [link.url for link in links] == [ARTICLE_URL]
     assert "SECRET" not in str(links)
+
+
+def news_sitemap(*entries: str) -> str:
+    return (
+        '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
+        ' xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"'
+        ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'
+        f"{''.join(entries)}</urlset>"
+    )
+
+
+def news(title: str, *parts: str, link: str = ARTICLE_URL) -> str:
+    return (
+        f"<url><loc>{link}</loc><news:news><news:title>{title}</news:title></news:news>"
+        f"{''.join(parts)}</url>"
+    )
+
+
+def sitemap_index(*children: str) -> str:
+    return (
+        '<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"{''.join(children)}</sitemapindex>"
+    )
+
+
+def child(name: str, last_modified: str = "") -> str:
+    lastmod = f"<lastmod>{last_modified}</lastmod>" if last_modified else ""
+    return f"<sitemap><loc>{child_url(name)}</loc>{lastmod}</sitemap>"
+
+
+def child_url(name: str) -> str:
+    return f"https://www.news.example/{name}.xml"
+
+
+def article_url(name: str) -> str:
+    return f"https://www.news.example/{name}"
+
+
+def internet_with_index(*children: str, working: str) -> FakeInternet:
+    """Each working child lists one article that carries the child's name."""
+    internet = internet_with_feed(sitemap_index(*children))
+    for name in working:
+        sitemap = news_sitemap(news(name, link=article_url(name)))
+        internet.add_page(child_url(name), Reply(body=sitemap.encode()))
+    return internet
+
+
+async def listed_from(internet: FakeInternet) -> list[str]:
+    links = await internet.crawler().list_articles(Candidate(FEED_URL), SourceRules())
+    return [link.url for link in links]
+
+
+async def test_lists_news_sitemap_articles_with_the_metadata_of_the_sitemap() -> None:
+    links = await list_feed(
+        news_sitemap(
+            f"<url><loc>\n  {ARTICLE_URL}\n</loc><lastmod>2026-12-27</lastmod>",
+            "<news:news><news:publication><news:name>Example News</news:name></news:publication>",
+            "<news:publication_date>2026-12-26T14:30:00+07:00</news:publication_date>",
+            "<news:title><![CDATA[Rain &amp; wind]]></news:title>",
+            "<news:keywords>river, rain</news:keywords></news:news>",
+            "<image:image><image:loc>/flood.jpg</image:loc></image:image></url>",
+        )
+    )
+
+    assert links == [
+        ArticleLink(
+            ARTICLE_URL,
+            {
+                BuiltInField.TITLE: Extracted(("Rain & wind",), SITEMAP),
+                BuiltInField.PUBLISHED_AT: Extracted(("2026-12-26T14:30:00+07:00",), SITEMAP),
+                BuiltInField.UPDATED_AT: Extracted(("2026-12-27",), SITEMAP),
+                BuiltInField.TAGS: Extracted(("river, rain",), SITEMAP),
+                BuiltInField.IMAGE_URL: Extracted(("https://www.news.example/flood.jpg",), SITEMAP),
+            },
+        )
+    ]
+
+
+async def test_sitemap_entries_without_news_data_are_ignored() -> None:
+    sitemap = news_sitemap("<url><loc>https://www.news.example/about</loc></url>", news("Flood"))
+
+    assert await listed_urls(sitemap) == [ARTICLE_URL]
+
+
+async def test_a_sitemap_without_news_lists_nothing() -> None:
+    assert await listed_urls(news_sitemap(f"<url><loc>{ARTICLE_URL}</loc></url>")) == []
+
+
+async def test_a_sitemap_entry_without_a_usable_link_is_skipped() -> None:
+    sitemap = news_sitemap(
+        "<url><news:news/></url>", news("Flood", link="mailto:a@news.example"), news("Flood")
+    )
+
+    assert await listed_urls(sitemap) == [ARTICLE_URL]
+
+
+async def test_a_link_repeated_in_a_sitemap_is_listed_once_with_its_first_metadata() -> None:
+    links = await list_feed(news_sitemap(news("First"), news("Second")))
+
+    assert links == [
+        ArticleLink(ARTICLE_URL, {BuiltInField.TITLE: Extracted(("First",), SITEMAP)}),
+    ]
+
+
+async def test_reads_a_thai_sitemap_that_starts_with_a_blank_line() -> None:
+    sitemap = news_sitemap(news("น้ำท่วม")).replace("?>", ' encoding="TIS-620"?>', 1)
+
+    article = await extract_listed(f"\n{sitemap}".encode("cp874"))
+
+    assert article.title == Extracted("น้ำท่วม", SITEMAP)
+
+
+async def test_a_sitemap_index_is_read_newest_first_up_to_five_sitemaps() -> None:
+    internet = internet_with_index(
+        child("a"),
+        child("b", "2026-12-20"),
+        child("c", "2026-12-26T01:00:00+07:00"),
+        child("d", "2026-12-25T20:00:00Z"),
+        child("e", "2026-12-24"),
+        child("f", "2026-12-23"),
+        child("g", "2026-12-22"),
+        working="abcdefg",
+    )
+
+    assert await listed_from(internet) == [article_url(name) for name in "dcefg"]
+    assert internet.requested(child_url("a")) == internet.requested(child_url("b")) == []
+
+
+async def test_sitemaps_without_a_date_are_read_last_in_the_order_given() -> None:
+    internet = internet_with_index(
+        child("a"), child("b", "soon"), child("c", "2026-12-20"), working="abc"
+    )
+
+    assert await listed_from(internet) == [article_url(name) for name in "cab"]
+
+
+async def test_a_sitemap_repeated_in_an_index_is_read_once() -> None:
+    internet = internet_with_index(child("a"), child("a"), working="a")
+
+    assert await listed_from(internet) == [article_url("a")]
+    assert len(internet.requested(child_url("a"))) == 1
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [
+        Reply(404),
+        Reply(body=b"Not a sitemap"),
+        Reply(body=gzip.compress(b"x" * (FIVE_MEGABYTES + 1))),
+    ],
+    ids=["missing", "unreadable", "too large"],
+)
+async def test_a_failing_sitemap_does_not_lose_the_others(failing: Reply) -> None:
+    internet = internet_with_index(child("a"), child("b"), child("c"), working="ac")
+    internet.add_page(child_url("b"), failing)
+
+    assert await listed_from(internet) == [article_url("a"), article_url("c")]
+
+
+async def test_an_index_reports_a_failure_when_no_article_was_found() -> None:
+    internet = internet_with_index(child("a"), child("b"), working="")
+    internet.add_page(child_url("b"), Reply(body=news_sitemap().encode()))
+
+    with pytest.raises(CrawlError) as failure:
+        await listed_from(internet)
+
+    assert failure.value.status == 404
+
+
+async def test_an_index_is_left_alone_after_the_site_asks_for_a_long_wait() -> None:
+    internet = internet_with_index(child("a"), child("b"), child("c"), working="ac")
+    internet.add_page(child_url("b"), Reply(429, headers={"Retry-After": "3600"}))
+
+    assert await listed_from(internet) == [article_url("a")]
+    assert internet.requested(child_url("c")) == []
+
+
+async def test_an_index_inside_an_index_is_not_followed() -> None:
+    internet = internet_with_index(child("a"), child("b"), working="bc")
+    internet.add_page(child_url("a"), Reply(body=sitemap_index(child("c")).encode()))
+
+    assert await listed_from(internet) == [article_url("b")]
+    assert internet.requested(child_url("c")) == []
+
+
+async def test_external_entities_in_a_sitemap_are_not_loaded(tmp_path: Path) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET")
+    doctype = f'<!DOCTYPE urlset [<!ENTITY local SYSTEM "{secret.as_uri()}">]>'
+    sitemap = news_sitemap(news("Flood &local;")).replace("<urlset", f"{doctype}<urlset", 1)
+
+    assert await list_feed(sitemap) == [
+        ArticleLink(ARTICLE_URL, {BuiltInField.TITLE: Extracted(("Flood",), SITEMAP)})
+    ]
+
+
+async def test_reads_a_gzipped_sitemap() -> None:
+    compressed = gzip.compress(news_sitemap(news("Flood")).encode())
+
+    links = await list_feed(compressed, content_type="application/x-gzip")
+
+    assert [link.url for link in links] == [ARTICLE_URL]
+
+
+async def test_a_gzipped_sitemap_that_expands_past_five_megabytes_is_refused() -> None:
+    sitemap = news_sitemap(news("Flood"), " " * FIVE_MEGABYTES)
+
+    with pytest.raises(CrawlError) as failure:
+        await list_feed(gzip.compress(sitemap.encode()), content_type="application/x-gzip")
+
+    assert failure.value.kind == FailureKind.TOO_LARGE
+
+
+async def test_a_gzipped_sitemap_that_is_cut_short_is_not_readable() -> None:
+    compressed = gzip.compress(news_sitemap(news("Flood")).encode())
+
+    with pytest.raises(CrawlError) as failure:
+        await list_feed(compressed[:-10], content_type="application/x-gzip")
+
+    assert failure.value.kind == FailureKind.NOT_PARSEABLE

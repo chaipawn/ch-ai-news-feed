@@ -39,6 +39,7 @@ class FieldSource(StrEnum):
     JSON_LD = "json_ld"
     META = "meta"
     FEED = "feed"
+    SITEMAP = "sitemap"
     PAGE = "page"
 
 
