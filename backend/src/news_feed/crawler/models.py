@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -45,6 +46,7 @@ class ArticlePage:
 
 
 class FieldSource(StrEnum):
+    RULE = "rule"
     JSON_LD = "json_ld"
     META = "meta"
     PAGE = "page"
@@ -63,6 +65,12 @@ class ArticleTime:
 
 
 @dataclass(frozen=True)
+class RuleWarning:
+    field: str
+    message: str
+
+
+@dataclass(frozen=True)
 class ExtractedArticle:
     url: str
     canonical_url: Extracted[str] | None
@@ -74,4 +82,6 @@ class ExtractedArticle:
     section: Extracted[str] | None
     tags: Extracted[tuple[str, ...]] | None
     image_url: Extracted[str] | None
+    custom: Mapping[str, tuple[str, ...]]
     raw_metadata: str
+    warnings: tuple[RuleWarning, ...]

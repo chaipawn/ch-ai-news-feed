@@ -8,6 +8,7 @@ from news_feed.crawler.models import (
     ExtractedArticle,
     FailureKind,
     FieldSource,
+    RuleWarning,
 )
 from news_feed.crawler.rules import BuiltInField, FieldRule, InvalidRuleError, SourceRules
 
@@ -24,5 +25,6 @@ __all__ = [
     "FieldRule",
     "FieldSource",
     "InvalidRuleError",
+    "RuleWarning",
     "SourceRules",
 ]

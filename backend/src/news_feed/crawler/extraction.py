@@ -1,5 +1,7 @@
 import html
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import replace
+from itertools import islice
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -15,6 +17,7 @@ from news_feed.crawler.models import (
     ExtractedArticle,
     FailureKind,
     FieldSource,
+    RuleWarning,
 )
 from news_feed.crawler.page_metadata import (
     find_article,
@@ -22,8 +25,11 @@ from news_feed.crawler.page_metadata import (
     read_meta_tags,
     to_raw_metadata,
 )
-from news_feed.crawler.rules import SourceRules
+from news_feed.crawler.rules import BuiltInField, FieldRule, SourceRules
 
+MAX_EXCERPT_CHARACTERS = 300
+MAX_RULE_VALUE_CHARACTERS = 1000
+MAX_RULE_MATCHES = 50
 MIN_PARAGRAPH_CHARACTERS = 40
 LINE_BREAKING_TAGS = {"br", "div", "li", "p"}
 NON_ARTICLE_TAGS = frozenset({"aside", "figure", "footer", "form", "header", "nav"})
@@ -35,6 +41,14 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
     json_ld = find_article(json_ld_blocks)
     meta = read_meta_tags(document)
     timezone = ZoneInfo(rules.timezone)
+
+    override_values = {
+        field: _values_from_rule(document, rule) for field, rule in rules.overrides.items()
+    }
+    custom_values = {name: _values_from_rule(document, rule) for name, rule in rules.custom.items()}
+
+    def from_rule(field: BuiltInField) -> tuple[FieldSource, list[str]]:
+        return FieldSource.RULE, override_values.get(field, [])
 
     def from_json_ld(*names: str) -> Iterator[tuple[FieldSource, list[str]]]:
         return ((FieldSource.JSON_LD, _texts(json_ld.get(name))) for name in names)
@@ -48,6 +62,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
     title = _first_usable(
         (source, _first(values))
         for source, values in (
+            from_rule(BuiltInField.TITLE),
             *from_json_ld("headline", "name"),
             *from_meta("og:title", "twitter:title"),
             from_page("h1"),
@@ -57,15 +72,19 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
     if title is None:
         raise CrawlError(FailureKind.MISSING_TITLE, "The page has no title")
 
-    return ExtractedArticle(
+    article = ExtractedArticle(
         url=page.link.url,
         canonical_url=_first_usable(
             [(FieldSource.PAGE, _canonical_url(document, httpx.URL(page.url)))]
         ),
         title=title,
         excerpt=_first_usable(
-            (source, _first(shorten(_without_markup(value)) for value in values))
+            (
+                source,
+                _first(shorten(_without_markup(value), MAX_EXCERPT_CHARACTERS) for value in values),
+            )
             for source, values in (
+                from_rule(BuiltInField.EXCERPT),
                 *from_json_ld("description"),
                 *from_meta("og:description", "description", "twitter:description"),
                 (FieldSource.PAGE, _real_paragraphs(document)),
@@ -74,6 +93,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
         published_at=_first_usable(
             (source, _first(parse_article_time(value, timezone) for value in values))
             for source, values in (
+                from_rule(BuiltInField.PUBLISHED_AT),
                 *from_json_ld("datePublished"),
                 *from_meta("article:published_time", "date", "pubdate"),
             )
@@ -81,6 +101,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
         updated_at=_first_usable(
             (source, _first(parse_article_time(value, timezone) for value in values))
             for source, values in (
+                from_rule(BuiltInField.UPDATED_AT),
                 *from_json_ld("dateModified"),
                 *from_meta("article:modified_time", "og:updated_time"),
             )
@@ -88,6 +109,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
         author=_first_usable(
             (source, ", ".join(value for value in values if not _is_web_link(value)))
             for source, values in (
+                from_rule(BuiltInField.AUTHOR),
                 *from_json_ld("author"),
                 *from_meta("article:author", "author"),
             )
@@ -95,6 +117,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
         section=_first_usable(
             (source, _first(values))
             for source, values in (
+                from_rule(BuiltInField.SECTION),
                 *from_json_ld("articleSection"),
                 *from_meta("article:section"),
             )
@@ -102,6 +125,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
         tags=_first_usable(
             (source, _split_tags(values))
             for source, values in (
+                from_rule(BuiltInField.TAGS),
                 *from_json_ld("keywords"),
                 *from_meta("article:tag", "news_keywords", "keywords"),
             )
@@ -109,12 +133,50 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
         image_url=_first_usable(
             (source, _first(_absolute_url(page.url, value) for value in values))
             for source, values in (
+                from_rule(BuiltInField.IMAGE_URL),
                 (FieldSource.JSON_LD, _texts(json_ld.get("image"), key="url")),
                 *from_meta("og:image", "twitter:image"),
             )
         ),
+        custom={name: tuple(values) for name, values in custom_values.items() if values},
         raw_metadata=to_raw_metadata(json_ld_blocks, meta),
+        warnings=(),
     )
+    warnings = (
+        *_override_warnings(article, override_values),
+        *(_found_no_value(name) for name, values in custom_values.items() if not values),
+    )
+    return replace(article, warnings=warnings)
+
+
+def _values_from_rule(document: BeautifulSoup, rule: FieldRule) -> list[str]:
+    matches = document.select(rule.selector, limit=MAX_RULE_MATCHES)
+    texts = (
+        _visible_text(tag) if rule.attribute is None else _attribute_text(tag, rule.attribute)
+        for tag in matches
+    )
+    values = (shorten(text, MAX_RULE_VALUE_CHARACTERS) for text in texts)
+    usable = (value for value in values if value)
+    return list(usable if rule.many else islice(usable, 1))
+
+
+def _attribute_text(tag: Tag, name: str) -> str:
+    return _clean(" ".join(tag.get_attribute_list(name)))
+
+
+def _override_warnings(
+    article: ExtractedArticle, override_values: Mapping[BuiltInField, list[str]]
+) -> Iterator[RuleWarning]:
+    for field, values in override_values.items():
+        extracted: Extracted[object] | None = getattr(article, field)
+        if not values:
+            yield _found_no_value(field)
+        elif extracted is None or extracted.source != FieldSource.RULE:
+            yield RuleWarning(field, f"The rule for '{field}' matched, but its value can't be used")
+
+
+def _found_no_value(field: str) -> RuleWarning:
+    return RuleWarning(field, f"The rule for '{field}' found no value on the page")
 
 
 def _first_usable[T](
