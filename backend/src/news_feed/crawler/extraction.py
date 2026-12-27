@@ -1,5 +1,5 @@
 import html
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
 from itertools import islice
 from zoneinfo import ZoneInfo
@@ -12,6 +12,7 @@ from news_feed.crawler.decoding import decode_page
 from news_feed.crawler.excerpts import MAX_EXCERPT_CHARACTERS, shorten
 from news_feed.crawler.models import (
     ArticlePage,
+    ArticleTime,
     CrawlError,
     Extracted,
     ExtractedArticle,
@@ -28,6 +29,8 @@ from news_feed.crawler.page_metadata import (
 from news_feed.crawler.plain_text import clean, visible_text
 from news_feed.crawler.rules import BuiltInField, FieldRule, SourceRules
 from news_feed.crawler.web_links import absolute_url, is_web_link
+
+type SourcedTexts = tuple[FieldSource, Iterable[str]]
 
 MAX_RULE_VALUE_CHARACTERS = 1000
 MAX_RULE_MATCHES = 50
@@ -47,113 +50,103 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
     }
     custom_values = {name: _values_from_rule(document, rule) for name, rule in rules.custom.items()}
 
-    def from_rule(field: BuiltInField) -> tuple[FieldSource, list[str]]:
+    def from_rule(field: BuiltInField) -> SourcedTexts:
         return FieldSource.RULE, override_values.get(field, [])
 
-    def from_json_ld(*names: str) -> Iterator[tuple[FieldSource, list[str]]]:
+    def from_json_ld(*names: str) -> Iterator[SourcedTexts]:
         return ((FieldSource.JSON_LD, _texts(json_ld.get(name))) for name in names)
 
-    def from_meta(*names: str) -> Iterator[tuple[FieldSource, list[str]]]:
+    def from_meta(*names: str) -> Iterator[SourcedTexts]:
         return ((FieldSource.META, _texts(meta.get(name))) for name in names)
 
-    def from_listing(field: BuiltInField) -> Iterator[tuple[FieldSource, tuple[str, ...]]]:
+    def from_listing(field: BuiltInField) -> Iterator[SourcedTexts]:
         listed = page.link.metadata.get(field)
         if listed:
             yield listed.source, listed.value
 
-    def from_page(name: str) -> tuple[FieldSource, Iterator[str]]:
+    def from_page(name: str) -> SourcedTexts:
         return FieldSource.PAGE, (visible_text(tag) for tag in _outermost(document, name))
 
+    def read_time(values: Iterable[str]) -> ArticleTime | None:
+        return _first(parse_article_time(value, timezone) for value in values)
+
     title = _first_usable(
-        (source, _first(values))
-        for source, values in (
-            from_rule(BuiltInField.TITLE),
-            *from_json_ld("headline", "name"),
-            *from_meta("og:title", "twitter:title"),
-            *from_listing(BuiltInField.TITLE),
-            from_page("h1"),
-            from_page("title"),
-        )
+        _first,
+        from_rule(BuiltInField.TITLE),
+        *from_json_ld("headline", "name"),
+        *from_meta("og:title", "twitter:title"),
+        *from_listing(BuiltInField.TITLE),
+        from_page("h1"),
+        from_page("title"),
     )
     if title is None:
         raise CrawlError(FailureKind.MISSING_TITLE, "The page has no title")
+    title_text = title.value
 
+    def read_excerpt(values: Iterable[str]) -> str | None:
+        return _first(
+            shorten(text, MAX_EXCERPT_CHARACTERS)
+            for text in map(_without_markup, values)
+            if text != title_text
+        )
+
+    def read_image_url(values: Iterable[str]) -> str | None:
+        return _first(absolute_url(page.url, value) for value in values)
+
+    canonical_url = _canonical_url(document, httpx.URL(page.url))
     article = ExtractedArticle(
         url=page.link.url,
-        canonical_url=_first_usable(
-            [(FieldSource.PAGE, _canonical_url(document, httpx.URL(page.url)))]
-        ),
+        canonical_url=Extracted(canonical_url, FieldSource.PAGE) if canonical_url else None,
         title=title,
         excerpt=_first_usable(
-            (
-                source,
-                _first(
-                    shorten(text, MAX_EXCERPT_CHARACTERS)
-                    for text in map(_without_markup, values)
-                    if text != title.value
-                ),
-            )
-            for source, values in (
-                from_rule(BuiltInField.EXCERPT),
-                *from_json_ld("description"),
-                *from_meta("og:description", "description", "twitter:description"),
-                *from_listing(BuiltInField.EXCERPT),
-                (FieldSource.PAGE, _real_paragraphs(document)),
-            )
+            read_excerpt,
+            from_rule(BuiltInField.EXCERPT),
+            *from_json_ld("description"),
+            *from_meta("og:description", "description", "twitter:description"),
+            *from_listing(BuiltInField.EXCERPT),
+            (FieldSource.PAGE, _real_paragraphs(document)),
         ),
         published_at=_first_usable(
-            (source, _first(parse_article_time(value, timezone) for value in values))
-            for source, values in (
-                from_rule(BuiltInField.PUBLISHED_AT),
-                *from_json_ld("datePublished"),
-                *from_meta("article:published_time", "date", "pubdate"),
-                *from_listing(BuiltInField.PUBLISHED_AT),
-            )
+            read_time,
+            from_rule(BuiltInField.PUBLISHED_AT),
+            *from_json_ld("datePublished"),
+            *from_meta("article:published_time", "date", "pubdate"),
+            *from_listing(BuiltInField.PUBLISHED_AT),
         ),
         updated_at=_first_usable(
-            (source, _first(parse_article_time(value, timezone) for value in values))
-            for source, values in (
-                from_rule(BuiltInField.UPDATED_AT),
-                *from_json_ld("dateModified"),
-                *from_meta("article:modified_time", "og:updated_time"),
-                *from_listing(BuiltInField.UPDATED_AT),
-            )
+            read_time,
+            from_rule(BuiltInField.UPDATED_AT),
+            *from_json_ld("dateModified"),
+            *from_meta("article:modified_time", "og:updated_time"),
+            *from_listing(BuiltInField.UPDATED_AT),
         ),
         author=_first_usable(
-            (source, ", ".join(value for value in values if not is_web_link(value)))
-            for source, values in (
-                from_rule(BuiltInField.AUTHOR),
-                *from_json_ld("author"),
-                *from_meta("article:author", "author"),
-                *from_listing(BuiltInField.AUTHOR),
-            )
+            _join_names,
+            from_rule(BuiltInField.AUTHOR),
+            *from_json_ld("author"),
+            *from_meta("article:author", "author"),
+            *from_listing(BuiltInField.AUTHOR),
         ),
         section=_first_usable(
-            (source, _first(values))
-            for source, values in (
-                from_rule(BuiltInField.SECTION),
-                *from_json_ld("articleSection"),
-                *from_meta("article:section"),
-                *from_listing(BuiltInField.SECTION),
-            )
+            _first,
+            from_rule(BuiltInField.SECTION),
+            *from_json_ld("articleSection"),
+            *from_meta("article:section"),
+            *from_listing(BuiltInField.SECTION),
         ),
         tags=_first_usable(
-            (source, _split_tags(values))
-            for source, values in (
-                from_rule(BuiltInField.TAGS),
-                *from_json_ld("keywords"),
-                *from_meta("article:tag", "news_keywords", "keywords"),
-                *from_listing(BuiltInField.TAGS),
-            )
+            _split_tags,
+            from_rule(BuiltInField.TAGS),
+            *from_json_ld("keywords"),
+            *from_meta("article:tag", "news_keywords", "keywords"),
+            *from_listing(BuiltInField.TAGS),
         ),
         image_url=_first_usable(
-            (source, _first(absolute_url(page.url, value) for value in values))
-            for source, values in (
-                from_rule(BuiltInField.IMAGE_URL),
-                (FieldSource.JSON_LD, _texts(json_ld.get("image"), key="url")),
-                *from_meta("og:image", "twitter:image"),
-                *from_listing(BuiltInField.IMAGE_URL),
-            )
+            read_image_url,
+            from_rule(BuiltInField.IMAGE_URL),
+            (FieldSource.JSON_LD, _texts(json_ld.get("image"), key="url")),
+            *from_meta("og:image", "twitter:image"),
+            *from_listing(BuiltInField.IMAGE_URL),
         ),
         custom={name: tuple(values) for name, values in custom_values.items() if values},
         raw_metadata=to_raw_metadata(json_ld_blocks, meta),
@@ -197,9 +190,10 @@ def _found_no_value(field: str) -> RuleWarning:
 
 
 def _first_usable[T](
-    candidates: Iterable[tuple[FieldSource, T | None]],
+    read: Callable[[Iterable[str]], T | None], *sources: SourcedTexts
 ) -> Extracted[T] | None:
-    for source, value in candidates:
+    for source, texts in sources:
+        value = read(texts)
         if value:
             return Extracted(value, source)
     return None
@@ -237,6 +231,10 @@ def _real_paragraphs(document: BeautifulSoup) -> Iterator[str]:
     paragraphs = _outermost(document, "p", skipping=NON_ARTICLE_TAGS)
     texts = (visible_text(paragraph) for paragraph in paragraphs)
     return (text for text in texts if len(text) >= MIN_PARAGRAPH_CHARACTERS)
+
+
+def _join_names(values: Iterable[str]) -> str:
+    return ", ".join(value for value in values if not is_web_link(value))
 
 
 def _split_tags(values: Iterable[str]) -> tuple[str, ...]:
