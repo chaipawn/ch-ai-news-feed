@@ -31,4 +31,4 @@ class Crawler:
         )
 
     def extract(self, page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
-        return extract_article(page)
+        return extract_article(page, rules)

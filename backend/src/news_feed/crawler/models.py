@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 
@@ -56,11 +57,19 @@ class Extracted[T]:
 
 
 @dataclass(frozen=True)
+class ArticleTime:
+    at: datetime
+    is_date_only: bool
+
+
+@dataclass(frozen=True)
 class ExtractedArticle:
     url: str
     canonical_url: Extracted[str] | None
     title: Extracted[str]
     excerpt: Extracted[str] | None
+    published_at: Extracted[ArticleTime] | None
+    updated_at: Extracted[ArticleTime] | None
     author: Extracted[str] | None
     section: Extracted[str] | None
     tags: Extracted[tuple[str, ...]] | None

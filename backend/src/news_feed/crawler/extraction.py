@@ -1,9 +1,11 @@
 import html
 from collections.abc import Iterable, Iterator
+from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup, NavigableString, Tag
 
+from news_feed.crawler.dates import parse_article_time
 from news_feed.crawler.decoding import decode_page
 from news_feed.crawler.excerpts import shorten
 from news_feed.crawler.models import (
@@ -15,16 +17,18 @@ from news_feed.crawler.models import (
     FieldSource,
 )
 from news_feed.crawler.page_metadata import find_article, read_json_ld, read_meta_tags
+from news_feed.crawler.rules import SourceRules
 
 MIN_PARAGRAPH_CHARACTERS = 40
 LINE_BREAKING_TAGS = {"br", "div", "li", "p"}
 NON_ARTICLE_TAGS = frozenset({"aside", "figure", "footer", "form", "header", "nav"})
 
 
-def extract_article(page: ArticlePage) -> ExtractedArticle:
+def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
     document = BeautifulSoup(decode_page(page.content, page.charset), "lxml")
     json_ld = find_article(read_json_ld(document))
     meta = read_meta_tags(document)
+    timezone = ZoneInfo(rules.timezone)
 
     def from_json_ld(*names: str) -> Iterator[tuple[FieldSource, list[str]]]:
         return ((FieldSource.JSON_LD, _texts(json_ld.get(name))) for name in names)
@@ -59,6 +63,20 @@ def extract_article(page: ArticlePage) -> ExtractedArticle:
                 *from_json_ld("description"),
                 *from_meta("og:description", "description", "twitter:description"),
                 (FieldSource.PAGE, _real_paragraphs(document)),
+            )
+        ),
+        published_at=_first_usable(
+            (source, _first(parse_article_time(value, timezone) for value in values))
+            for source, values in (
+                *from_json_ld("datePublished"),
+                *from_meta("article:published_time", "date", "pubdate"),
+            )
+        ),
+        updated_at=_first_usable(
+            (source, _first(parse_article_time(value, timezone) for value in values))
+            for source, values in (
+                *from_json_ld("dateModified"),
+                *from_meta("article:modified_time", "og:updated_time"),
             )
         ),
         author=_first_usable(
@@ -101,7 +119,7 @@ def _first_usable[T](
     return None
 
 
-def _first(values: Iterable[str | None]) -> str | None:
+def _first[T](values: Iterable[T | None]) -> T | None:
     return next((value for value in values if value), None)
 
 

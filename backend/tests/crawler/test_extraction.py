@@ -1,47 +1,11 @@
-import json
-
 import pytest
 
-from crawler.fake_internet import FakeInternet, Reply
-from news_feed.crawler import (
-    ArticleLink,
-    CrawlError,
-    Extracted,
-    ExtractedArticle,
-    FailureKind,
-    FieldSource,
-    SourceRules,
-)
+from crawler.article_pages import LINK, extract, extract_bytes, json_ld, meta, news_article
+from news_feed.crawler import CrawlError, Extracted, FailureKind, FieldSource
 
-LINK = "https://www.news.example/a/1"
 JSON_LD = FieldSource.JSON_LD
 META = FieldSource.META
 PAGE = FieldSource.PAGE
-
-
-async def extract_bytes(body: bytes, content_type: str = "text/html") -> ExtractedArticle:
-    internet = FakeInternet()
-    internet.add_site("www.news.example")
-    internet.add_page(LINK, Reply(body=body, headers={"Content-Type": content_type}))
-    crawler = internet.crawler()
-    page = await crawler.fetch_article(ArticleLink(LINK))
-    return crawler.extract(page, SourceRules())
-
-
-async def extract(*parts: str, title: str = "<title>Any title</title>") -> ExtractedArticle:
-    return await extract_bytes("".join([title, *parts]).encode(), "text/html; charset=utf-8")
-
-
-def json_ld(data: object) -> str:
-    return f'<script type="application/ld+json">{json.dumps(data)}</script>'
-
-
-def news_article(**properties: object) -> str:
-    return json_ld({"@context": "https://schema.org", "@type": "NewsArticle", **properties})
-
-
-def meta(name: str, content: str) -> str:
-    return f'<meta property="{name}" content="{content}">'
 
 
 async def test_returns_the_link_that_was_followed() -> None:

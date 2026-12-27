@@ -2,6 +2,7 @@ from news_feed.crawler.crawler import Crawler
 from news_feed.crawler.models import (
     ArticleLink,
     ArticlePage,
+    ArticleTime,
     CrawlError,
     Extracted,
     ExtractedArticle,
@@ -13,6 +14,7 @@ from news_feed.crawler.rules import BuiltInField, FieldRule, InvalidRuleError, S
 __all__ = [
     "ArticleLink",
     "ArticlePage",
+    "ArticleTime",
     "BuiltInField",
     "CrawlError",
     "Crawler",
