@@ -256,6 +256,21 @@ async def test_excerpt_from_the_page_skips_menus_and_short_lines() -> None:
     )
 
 
+async def test_an_excerpt_that_only_repeats_the_title_falls_back_to_the_next_source() -> None:
+    title = "River rises by two metres"
+    structured = news_article(headline=title, description=title)
+    tag = meta("og:description", f" {title} ")
+
+    article = await extract(
+        structured, tag, "<p>The river rose by two metres overnight, officials said.</p>"
+    )
+
+    assert article.excerpt == Extracted(
+        "The river rose by two metres overnight, officials said.", PAGE
+    )
+    assert (await extract(structured, tag)).excerpt is None
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

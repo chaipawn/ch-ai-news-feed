@@ -87,7 +87,11 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
         excerpt=_first_usable(
             (
                 source,
-                _first(shorten(_without_markup(value), MAX_EXCERPT_CHARACTERS) for value in values),
+                _first(
+                    shorten(text, MAX_EXCERPT_CHARACTERS)
+                    for text in map(_without_markup, values)
+                    if text != title.value
+                ),
             )
             for source, values in (
                 from_rule(BuiltInField.EXCERPT),

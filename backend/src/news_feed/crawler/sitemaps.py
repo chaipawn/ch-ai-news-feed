@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
+import httpx
 from lxml import etree  # ty: ignore[missing-module-member]
 
 from news_feed.crawler.bodies import is_gzip, unpack_gzip
@@ -75,7 +76,14 @@ def _newest_children(sitemap: Sitemap, timezone: ZoneInfo) -> list[str]:
         if url:
             modified = parse_article_time(_text(entry, "lastmod"), timezone)
             modified_at.setdefault(url, modified.at if modified else BEFORE_ANY_DATE)
-    return sorted(modified_at, key=modified_at.__getitem__, reverse=True)[:MAX_CHILD_SITEMAPS]
+    newest_first = sorted(
+        modified_at, key=lambda url: (modified_at[url], _is_named_news(url)), reverse=True
+    )
+    return newest_first[:MAX_CHILD_SITEMAPS]
+
+
+def _is_named_news(url: str) -> bool:
+    return "news" in httpx.URL(url).path.lower()
 
 
 def _article_links(sitemap: Sitemap) -> dict[str, ArticleLink]:

@@ -131,7 +131,7 @@ async def test_a_custom_field_can_come_from_an_attribute(attribute: str, expecte
 async def test_a_rule_that_matches_nothing_warns_and_falls_back(field: BuiltInField) -> None:
     page = news_article(
         headline="Other",
-        description="Other",
+        description="Other description",
         datePublished="2020-01-01",
         dateModified="2020-01-01",
         author="Other",

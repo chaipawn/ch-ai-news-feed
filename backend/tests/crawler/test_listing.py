@@ -1,5 +1,6 @@
 import gzip
 import time
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -235,21 +236,21 @@ async def test_the_update_time_can_come_from_the_feed() -> None:
 async def test_page_metadata_wins_over_the_feed() -> None:
     article = await extract_listed(
         rss(item("<title>From feed</title><description>From feed</description>")),
-        page=meta("og:title", "From meta") + meta("og:description", "From meta"),
+        page=meta("og:title", "From meta") + meta("og:description", "Summary from meta"),
     )
 
     assert article.title == Extracted("From meta", META)
-    assert article.excerpt == Extracted("From meta", META)
+    assert article.excerpt == Extracted("Summary from meta", META)
 
 
 async def test_the_feed_wins_over_the_visible_heading_and_paragraph() -> None:
     article = await extract_listed(
-        rss(item("<title>From feed</title><description>From feed</description>")),
+        rss(item("<title>From feed</title><description>Summary from feed</description>")),
         page="<h1>Heading</h1><p>The river rose by two metres overnight, officials said.</p>",
     )
 
     assert article.title == Extracted("From feed", FEED)
-    assert article.excerpt == Extracted("From feed", FEED)
+    assert article.excerpt == Extracted("Summary from feed", FEED)
 
 
 @pytest.mark.parametrize(
@@ -263,12 +264,13 @@ async def test_the_feed_wins_over_the_visible_heading_and_paragraph() -> None:
     ],
 )
 async def test_feed_html_becomes_plain_text(written: str, expected: str) -> None:
-    article = await extract_listed(
-        rss(item(f"<title>{written}</title><description>{written}</description>"))
+    titled = await extract_listed(rss(item(f"<title>{written}</title>")))
+    described = await extract_listed(
+        rss(item(f"<title>Any title</title><description>{written}</description>"))
     )
 
-    assert article.title == Extracted(expected, FEED)
-    assert article.excerpt == Extracted(expected, FEED)
+    assert titled.title == Extracted(expected, FEED)
+    assert described.excerpt == Extracted(expected, FEED)
 
 
 async def test_full_feed_content_is_not_returned() -> None:
@@ -471,7 +473,7 @@ def article_url(name: str) -> str:
     return f"https://www.news.example/{name}"
 
 
-def internet_with_index(*children: str, working: str) -> FakeInternet:
+def internet_with_index(*children: str, working: Iterable[str]) -> FakeInternet:
     """Each working child lists one article that carries the child's name."""
     internet = internet_with_feed(sitemap_index(*children))
     for name in working:
@@ -567,6 +569,21 @@ async def test_sitemaps_without_a_date_are_read_last_in_the_order_given() -> Non
     )
 
     assert await listed_from(internet) == [article_url(name) for name in "cab"]
+
+
+async def test_undated_sitemaps_with_news_in_their_address_are_read_before_other_undated_ones() -> (
+    None
+):
+    internet = internet_with_index(
+        *(child(name) for name in "abcde"),
+        child("news-f"),
+        child("g", "2026-12-20"),
+        working=["a", "b", "c", "d", "e", "news-f", "g"],
+    )
+
+    assert await listed_from(internet) == [
+        article_url(name) for name in ["g", "news-f", "a", "b", "c"]
+    ]
 
 
 async def test_a_sitemap_repeated_in_an_index_is_read_once() -> None:
