@@ -10,6 +10,7 @@ from protego import Protego
 from news_feed.crawler.models import CrawlError, FailureKind
 from news_feed.crawler.outside_world import Clock
 from news_feed.crawler.pacing import MAX_WAIT_SECONDS
+from news_feed.crawler.web_links import absolute_url
 
 REUSE_SECONDS = 10 * 60
 ALLOW_EVERYTHING = ""
@@ -46,6 +47,12 @@ class RobotsGate:
                 f"{url.host} asks for {delay:.0f} seconds between requests",
             )
         return delay
+
+    async def sitemaps(self, page: httpx.URL) -> list[str]:
+        robots_url = page.join("/robots.txt")
+        listed = (await self._rules_for(robots_url)).sitemaps
+        addresses = (absolute_url(str(robots_url), address) for address in listed)
+        return list(dict.fromkeys(filter(None, addresses)))
 
     async def _rules_for(self, robots_url: httpx.URL) -> Protego:
         site = self._sites[robots_url]

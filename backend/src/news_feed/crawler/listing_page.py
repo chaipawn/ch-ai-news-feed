@@ -7,13 +7,13 @@ from news_feed.crawler.fetching import FetchedResponse
 from news_feed.crawler.models import ArticleLink, CrawlError, FailureKind
 from news_feed.crawler.plain_text import clean
 from news_feed.crawler.rules import FieldRule
-from news_feed.crawler.web_links import absolute_url
+from news_feed.crawler.web_links import absolute_url, base_address
 
 
 def read_listing_page(response: FetchedResponse, rule: FieldRule) -> list[ArticleLink]:
     """Skip an element that links to several pages, as any of them could be the wrong one."""
     document = BeautifulSoup(decode_page(response.content, response.charset), "lxml")
-    base_url = _base_url(document, str(response.url))
+    base_url = base_address(document, str(response.url))
     attribute = rule.attribute or "href"
     urls_inside = _urls_inside_each_tag(document, attribute, base_url)
     urls: dict[str, None] = {}
@@ -30,11 +30,6 @@ def read_listing_page(response: FetchedResponse, rule: FieldRule) -> list[Articl
             FailureKind.NOT_PARSEABLE, f"The rule {rule.selector!r} found no links on the page"
         )
     return [ArticleLink(url) for url in urls]
-
-
-def _base_url(document: BeautifulSoup, page_url: str) -> str:
-    base = document.select_one("base[href]")
-    return (absolute_url(page_url, clean(str(base["href"]))) if base else None) or page_url
 
 
 def _urls_inside_each_tag(

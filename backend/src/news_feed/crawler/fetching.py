@@ -26,6 +26,7 @@ MIN_GAP_SECONDS = 2
 MAX_RETRIES = 2
 TEMPORARY_STATUSES = {429, 503}
 ALLOWED_PORTS = {"http": 80, "https": 443}
+WEB_PAGE_TYPES = {None, "text/html", "application/xhtml+xml"}
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,10 @@ class FetchedResponse:
     media_type: str | None
     charset: str | None
     content: bytes
+
+    @property
+    def is_web_page(self) -> bool:
+        return self.media_type in WEB_PAGE_TYPES
 
 
 class Fetcher:
@@ -45,6 +50,9 @@ class Fetcher:
 
     async def fetch(self, url: str) -> FetchedResponse:
         return await self._follow(_parse(url), self._robots.required_delay)
+
+    async def sitemaps_in_robots_txt(self, page: httpx.URL) -> list[str]:
+        return await self._robots.sitemaps(page)
 
     async def _read_robots_txt(self, url: httpx.URL) -> bytes:
         async def no_delay(_: httpx.URL) -> float:
