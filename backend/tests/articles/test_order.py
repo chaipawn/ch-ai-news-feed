@@ -44,6 +44,17 @@ def test_orders_by_a_known_published_time(articles: Articles, clock: FakeClock) 
     assert_sorts_at(published_at, articles, clock)
 
 
+def test_orders_a_known_time_seen_the_same_day_by_its_published_time(
+    articles: Articles, clock: FakeClock
+) -> None:
+    clock.time = datetime(2026, 12, 26, 12, tzinfo=UTC)
+    published_at = clock.time - timedelta(hours=3)
+
+    articles.save(SOURCE.id, [published("subject", published_at)])
+
+    assert_sorts_at(published_at, articles, clock)
+
+
 @pytest.mark.parametrize(
     "first_seen",
     [
@@ -93,10 +104,10 @@ def test_orders_an_article_without_a_date_by_when_it_was_first_seen(
 def test_orders_a_future_date_by_when_it_was_first_seen(
     articles: Articles, clock: FakeClock, is_date_only: bool
 ) -> None:
-    first_seen = START_OF_27_DECEMBER_IN_BANGKOK - ONE_SECOND
-    clock.time = first_seen
+    first_seen = clock.time
+    three_days_ahead = START_OF_26_DECEMBER_IN_BANGKOK + timedelta(days=3)
 
-    articles.save(SOURCE.id, [published("subject", START_OF_27_DECEMBER_IN_BANGKOK, is_date_only)])
+    articles.save(SOURCE.id, [published("subject", three_days_ahead, is_date_only)])
 
     assert_sorts_at(first_seen, articles, clock)
 
