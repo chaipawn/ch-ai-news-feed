@@ -7,6 +7,7 @@ from news_feed.articles.models import (
     ArticleQuery,
     ArticleTime,
     InvalidArticleError,
+    InvalidQueryError,
     NewArticle,
     SourceRef,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "ArticleTime",
     "Articles",
     "InvalidArticleError",
+    "InvalidQueryError",
     "NewArticle",
     "SourceRef",
     "router",

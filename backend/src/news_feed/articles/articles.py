@@ -2,7 +2,9 @@ import json
 import sqlite3
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from typing import NamedTuple
 
+from news_feed.articles.cursors import Position, to_cursor, to_position
 from news_feed.articles.links import comparable_link, is_web_link
 from news_feed.articles.models import (
     Article,
@@ -11,13 +13,19 @@ from news_feed.articles.models import (
     ArticleQuery,
     ArticleTime,
     InvalidArticleError,
+    InvalidQueryError,
     NewArticle,
     SourceRef,
 )
 from news_feed.articles.sort_time import sort_time
 from news_feed.database import Database
 
-PAGE_SIZE = 30
+MAX_LIMIT = 100
+
+
+class Condition(NamedTuple):
+    sql: str
+    values: tuple[str | int, ...]
 
 
 class Articles:
@@ -52,15 +60,49 @@ class Articles:
             return [link for link in links if not _is_known(connection, link)]
 
     def list_articles(self, query: ArticleQuery) -> ArticlePage:
+        if not 1 <= query.limit <= MAX_LIMIT:
+            raise InvalidQueryError(f"The limit must be from 1 to {MAX_LIMIT}, not {query.limit}.")
+        conditions = _conditions(query)
         with self._database.transaction() as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 "SELECT articles.*, article_sources.name AS source_name"
                 " FROM articles JOIN article_sources ON article_sources.id = articles.source_id"
+                f" WHERE {' AND '.join(['TRUE', *(condition.sql for condition in conditions)])}"
                 " ORDER BY sort_time DESC, articles.id DESC LIMIT ?",
-                (PAGE_SIZE,),
-            )
-            return ArticlePage(tuple(_to_article(row) for row in rows))
+                [
+                    *(value for condition in conditions for value in condition.values),
+                    query.limit + 1,
+                ],
+            ).fetchall()
+        listed = rows[: query.limit]
+        has_more = len(rows) > query.limit
+        return ArticlePage(
+            articles=tuple(_to_article(row) for row in listed),
+            next_cursor=to_cursor(_position_of(listed[-1])) if has_more else None,
+        )
+
+
+def _conditions(query: ArticleQuery) -> list[Condition]:
+    conditions = []
+    if query.source_id is not None:
+        conditions.append(Condition("source_id = ?", (query.source_id,)))
+    if query.tag is not None:
+        has_tag = "(section = ? OR EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?))"
+        conditions.append(Condition(has_tag, (query.tag, query.tag)))
+    if query.since is not None:
+        conditions.append(Condition("sort_time >= ?", (_to_text(query.since),)))
+    if query.until is not None:
+        conditions.append(Condition("sort_time < ?", (_to_text(query.until),)))
+    if query.cursor is not None:
+        position = to_position(query.cursor)
+        is_after = "(sort_time, articles.id) < (?, ?)"
+        conditions.append(Condition(is_after, (position.sort_time, position.article_id)))
+    return conditions
+
+
+def _position_of(row: sqlite3.Row) -> Position:
+    return Position(row["sort_time"], row["id"])
 
 
 def _is_known(connection: sqlite3.Connection, article: ArticleIdentity) -> bool:

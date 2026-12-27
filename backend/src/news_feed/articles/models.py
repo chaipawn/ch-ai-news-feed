@@ -2,8 +2,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
+DEFAULT_LIMIT = 30
+
 
 class InvalidArticleError(ValueError):
+    pass
+
+
+class InvalidQueryError(ValueError):
     pass
 
 
@@ -61,9 +67,15 @@ class Article:
 
 @dataclass(frozen=True)
 class ArticleQuery:
-    pass
+    source_id: int | None = None
+    tag: str | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+    limit: int = DEFAULT_LIMIT
+    cursor: str | None = None
 
 
 @dataclass(frozen=True)
 class ArticlePage:
     articles: tuple[Article, ...]
+    next_cursor: str | None = None

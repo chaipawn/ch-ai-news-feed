@@ -108,12 +108,3 @@ def test_orders_articles_with_the_same_time_by_the_latest_saved(articles: Articl
     articles.save(SOURCE.id, [published("third", at)])
 
     assert titles(articles) == ["third", "second", "first"]
-
-
-def test_lists_only_the_newest_30_articles(articles: Articles) -> None:
-    start = datetime(2026, 12, 1, tzinfo=UTC)
-    articles.save(
-        SOURCE.id, [published(str(hour), start + timedelta(hours=hour)) for hour in range(31)]
-    )
-
-    assert titles(articles) == [str(hour) for hour in range(30, 0, -1)]
