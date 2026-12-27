@@ -20,6 +20,12 @@ class ArticleTime:
 
 
 @dataclass(frozen=True)
+class ArticleIdentity:
+    url: str
+    canonical_url: str | None = None
+
+
+@dataclass(frozen=True)
 class NewArticle:
     url: str
     canonical_url: str | None
