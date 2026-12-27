@@ -16,7 +16,7 @@ from news_feed.articles.models import (
     NewArticle,
     SourceRef,
 )
-from news_feed.articles.search import conditions_for, searchable_text
+from news_feed.articles.search import condition_for, searchable_text
 from news_feed.articles.sort_time import sort_time, time_as_text
 from news_feed.database import Database
 
@@ -69,18 +69,15 @@ class Articles:
         )
 
     def _rows_for(self, query: ArticleQuery) -> list[sqlite3.Row]:
-        conditions = conditions_for(query)
+        condition = condition_for(query)
         with self._database.transaction() as connection:
             connection.row_factory = sqlite3.Row
             return connection.execute(
                 "SELECT articles.*, article_sources.name AS source_name"
                 " FROM articles JOIN article_sources ON article_sources.id = articles.source_id"
-                f" WHERE {' AND '.join(['TRUE', *(condition.sql for condition in conditions)])}"
+                f" WHERE {condition.sql}"
                 " ORDER BY sort_time DESC, articles.id DESC LIMIT ?",
-                [
-                    *(value for condition in conditions for value in condition.values),
-                    query.limit + 1,
-                ],
+                (*condition.values, query.limit + 1),
             ).fetchall()
 
 

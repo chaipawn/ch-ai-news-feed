@@ -18,7 +18,7 @@ def searchable_text(article: NewArticle) -> str:
     return "\n".join(field for field in fields if field)
 
 
-def conditions_for(query: ArticleQuery) -> list[Condition]:
+def condition_for(query: ArticleQuery) -> Condition:
     conditions = []
     if len(query.text) > MAX_TEXT_LENGTH:
         raise InvalidQueryError(f"The search text can have at most {MAX_TEXT_LENGTH} characters.")
@@ -37,17 +37,26 @@ def conditions_for(query: ArticleQuery) -> list[Condition]:
         position = to_position(query.cursor)
         is_after = "(sort_time, articles.id) < (?, ?)"
         conditions.append(Condition(is_after, (position.sort_time, position.article_id)))
-    return conditions
+    return _all_of(conditions)
+
+
+def _all_of(conditions: list[Condition]) -> Condition:
+    return Condition(
+        sql=" AND ".join(condition.sql for condition in conditions) or "TRUE",
+        values=tuple(value for condition in conditions for value in condition.values),
+    )
 
 
 def _contains_every(words: list[str]) -> Condition:
     indexed = [_quoted(word) for word in words if len(word) >= SHORTEST_INDEXED_WORD]
     short = [_like_pattern(word) for word in words if len(word) < SHORTEST_INDEXED_WORD]
-    matches = ["article_search MATCH ?"] * bool(indexed) + [r"text LIKE ? ESCAPE '\'"] * len(short)
-    return Condition(
-        f"articles.id IN (SELECT rowid FROM article_search WHERE {' AND '.join(matches)})",
-        (*([" ".join(indexed)] if indexed else []), *short),
-    )
+    matches = []
+    if indexed:
+        matches.append(Condition("article_search MATCH ?", (" ".join(indexed),)))
+    for pattern in short:
+        matches.append(Condition(r"text LIKE ? ESCAPE '\'", (pattern,)))
+    sql, values = _all_of(matches)
+    return Condition(f"articles.id IN (SELECT rowid FROM article_search WHERE {sql})", values)
 
 
 def _quoted(word: str) -> str:
