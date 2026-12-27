@@ -16,7 +16,9 @@ from news_feed.crawler import (
     Extracted,
     ExtractedArticle,
     FailureKind,
+    FieldRule,
     FieldSource,
+    InvalidRuleError,
     SourceRules,
 )
 
@@ -687,3 +689,135 @@ async def test_a_gzipped_sitemap_that_is_cut_short_is_not_readable() -> None:
         await list_feed(compressed[:-10], content_type="application/x-gzip")
 
     assert failure.value.kind == FailureKind.NOT_PARSEABLE
+
+
+LISTING_URL = "https://www.news.example/latest"
+
+
+async def listed_from_page(
+    *parts: str, rule: FieldRule, content_type: str = "text/html; charset=utf-8"
+) -> list[ArticleLink]:
+    internet = FakeInternet()
+    internet.add_site("www.news.example")
+    reply = Reply(body="".join(parts).encode(), headers={"Content-Type": content_type})
+    internet.add_page(LISTING_URL, reply)
+    return await internet.crawler().list_articles(
+        Candidate(LISTING_URL, is_listing_page=True), SourceRules(article_links=rule)
+    )
+
+
+async def test_lists_the_links_a_rule_matches_in_page_order() -> None:
+    links = await listed_from_page(
+        '<a href="/about">About</a>',
+        '<a class="story" href="https://www.news.example/a/2">Drought</a>',
+        '<a class="story" href="/a/1">Flood</a>',
+        rule=FieldRule("a.story"),
+    )
+
+    assert links == [ArticleLink("https://www.news.example/a/2"), ArticleLink(ARTICLE_URL)]
+
+
+async def test_lists_the_link_inside_each_element_a_rule_matches() -> None:
+    links = await listed_from_page(
+        '<div class="card"><h2><a href="/a/1">Flood</a></h2></div>',
+        '<div class="card"><a href="/a/2">Drought</a></div>',
+        rule=FieldRule(".card"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL), ArticleLink("https://www.news.example/a/2")]
+
+
+async def test_an_element_may_link_to_its_article_more_than_once() -> None:
+    links = await listed_from_page(
+        '<div class="card"><a href="/a/1"><img src="/flood.jpg"></a><a href="/a/1">Flood</a>',
+        '<a href="javascript:share()">Share</a></div>',
+        rule=FieldRule(".card"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL)]
+
+
+async def test_an_element_with_links_to_different_pages_is_skipped() -> None:
+    links = await listed_from_page(
+        '<div class="card"><a href="/weather">Weather</a><a href="/a/2">Drought</a></div>',
+        '<div class="card"><a href="/a/1">Flood</a></div>',
+        rule=FieldRule(".card"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL)]
+
+
+async def test_a_link_repeated_on_a_page_is_listed_once() -> None:
+    links = await listed_from_page(
+        '<a href="/a/1">Flood</a><a href="/a/2">Drought</a>',
+        f'<a href="{ARTICLE_URL}">Flood</a>',
+        rule=FieldRule("a"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL), ArticleLink("https://www.news.example/a/2")]
+
+
+async def test_links_that_are_not_web_addresses_are_skipped() -> None:
+    links = await listed_from_page(
+        '<a href="javascript:void(0)">Menu</a><a href="mailto:editor@news.example">Email</a>',
+        '<a href="">Empty</a><a>None</a><a href="/a/1">Flood</a>',
+        rule=FieldRule("a"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL)]
+
+
+async def test_relative_links_follow_the_base_address_given_in_the_page() -> None:
+    links = await listed_from_page(
+        '<base href="/a/"><a href="1">Flood</a>',
+        rule=FieldRule("a"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL)]
+
+
+async def test_a_rule_can_read_the_link_from_another_attribute() -> None:
+    links = await listed_from_page(
+        '<div class="card" data-url="/a/1"><a href="/weather">Weather</a></div>',
+        rule=FieldRule(".card", attribute="data-url"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL)]
+
+
+@pytest.mark.parametrize("selector", [".missing", "p"])
+async def test_a_rule_that_finds_no_links_fails(selector: str) -> None:
+    with pytest.raises(CrawlError, match="found no links") as failure:
+        await listed_from_page('<p>News</p><a href="/a/1">Flood</a>', rule=FieldRule(selector))
+
+    assert failure.value.kind == FailureKind.NOT_PARSEABLE
+
+
+async def test_a_listing_page_that_is_not_a_web_page_fails() -> None:
+    with pytest.raises(CrawlError, match="Expected a web page") as failure:
+        await listed_from_page(
+            '<a href="/a/1">Flood</a>', rule=FieldRule("a"), content_type="application/pdf"
+        )
+
+    assert failure.value.kind == FailureKind.NOT_PARSEABLE
+
+
+async def test_a_listing_page_without_a_rule_is_refused_before_any_request() -> None:
+    internet = FakeInternet()
+    internet.add_site("www.news.example")
+
+    with pytest.raises(InvalidRuleError, match="article_links"):
+        await internet.crawler().list_articles(
+            Candidate(LISTING_URL, is_listing_page=True), SourceRules()
+        )
+
+    assert internet.connections == []
+
+
+async def test_a_deeply_nested_listing_page_does_not_hold_up_the_crawler() -> None:
+    started_at = time.perf_counter()
+
+    with pytest.raises(CrawlError):
+        await listed_from_page("<div>" * 100_000, rule=FieldRule("div"))
+
+    assert time.perf_counter() - started_at < 5

@@ -52,6 +52,7 @@ class Extracted[T]:
 @dataclass(frozen=True)
 class Candidate:
     url: str
+    is_listing_page: bool = False
 
 
 @dataclass(frozen=True)
