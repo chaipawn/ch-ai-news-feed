@@ -1,4 +1,10 @@
-import { cleanup, render, screen, within } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
@@ -40,6 +46,16 @@ afterEach(() => {
 
 function pageOf(...articles: Article[]) {
   return Response.json({ articles, next_cursor: null })
+}
+
+function pageBefore(nextCursor: string, ...articles: Article[]) {
+  return Response.json({ articles, next_cursor: nextCursor })
+}
+
+function shownTitles() {
+  return screen
+    .getAllByRole("heading", { level: 2 })
+    .map((title) => title.textContent)
 }
 
 function serverError() {
@@ -213,4 +229,135 @@ test("loads articles while the computer is offline", async () => {
   } finally {
     window.dispatchEvent(new Event("online"))
   }
+})
+
+test("adds the next page below the articles already shown", async () => {
+  network.mockResolvedValueOnce(
+    pageBefore("older+1", { ...ARTICLE, id: 3, title: "Newest" })
+  )
+  network.mockResolvedValueOnce(
+    pageOf(
+      { ...ARTICLE, id: 2, title: "Older" },
+      { ...ARTICLE, id: 1, title: "Oldest" }
+    )
+  )
+  render(<App />)
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Load more" })
+  )
+
+  await screen.findByRole("link", { name: "Oldest" })
+  expect(shownTitles()).toEqual(["Newest", "Older", "Oldest"])
+  expect(network.mock.calls[1][0]).toBe("/api/articles?cursor=older%2B1")
+})
+
+test("offers no more articles after the last page", async () => {
+  network.mockResolvedValueOnce(pageBefore("older", { ...ARTICLE, id: 2 }))
+  network.mockResolvedValueOnce(
+    pageOf({ ...ARTICLE, id: 1, title: "The last one" })
+  )
+  render(<App />)
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Load more" })
+  )
+
+  await screen.findByRole("link", { name: "The last one" })
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull()
+})
+
+test("moves keyboard focus to the first article added", async () => {
+  network.mockResolvedValueOnce(pageBefore("older", { ...ARTICLE, id: 3 }))
+  network.mockResolvedValueOnce(
+    pageBefore(
+      "oldest",
+      { ...ARTICLE, id: 2, title: "First added" },
+      { ...ARTICLE, id: 1, title: "Second added" }
+    )
+  )
+  render(<App />)
+  const loadMore = await screen.findByRole("button", { name: "Load more" })
+
+  loadMore.focus()
+  await userEvent.keyboard("{Enter}")
+
+  const firstAdded = await screen.findByRole("link", { name: "First added" })
+  await vi.waitFor(() => expect(document.activeElement).toBe(firstAdded))
+})
+
+test("keeps the articles shown when loading more fails, and retries", async () => {
+  network.mockResolvedValueOnce(
+    pageBefore("older", { ...ARTICLE, id: 2, title: "Newest" })
+  )
+  network.mockResolvedValueOnce(serverError())
+  network.mockResolvedValueOnce(pageOf({ ...ARTICLE, id: 1, title: "Older" }))
+  render(<App />)
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Load more" })
+  )
+  const alert = await screen.findByRole("alert")
+  expect(
+    within(alert).getByText("More articles couldn't be loaded")
+  ).toBeDefined()
+  expect(shownTitles()).toEqual(["Newest"])
+  const retry = screen.getByRole("button", { name: "Try again" })
+  expect(document.activeElement).toBe(retry)
+
+  await userEvent.click(retry)
+  await screen.findByRole("link", { name: "Older" })
+  expect(shownTitles()).toEqual(["Newest", "Older"])
+  expect(screen.queryByRole("alert")).toBeNull()
+})
+
+test("shows custom fields once their details are opened", async () => {
+  const [card] = await openFeedWith({
+    ...ARTICLE,
+    title: "Rates held",
+    custom: { Place: ["Bangkok", "เชียงใหม่"], Price: ["<b>20</b>"] },
+  })
+  expect(within(card).queryByText("Bangkok")).toBeNull()
+
+  within(card).getByRole("button", { name: "Details of Rates held" }).focus()
+  await userEvent.keyboard("{Enter}")
+
+  expect(
+    within(card)
+      .getAllByRole("term")
+      .map((name) => name.textContent)
+  ).toEqual(["Place", "Price"])
+  expect(
+    within(card)
+      .getAllByRole("definition")
+      .map((value) => value.textContent)
+  ).toEqual(["Bangkok", "เชียงใหม่", "<b>20</b>"])
+})
+
+test("has no details when an article has no custom fields", async () => {
+  const [card] = await openFeedWith({ ...ARTICLE, custom: {} })
+
+  expect(within(card).queryByRole("button")).toBeNull()
+})
+
+test("loads images without sending a referrer", async () => {
+  const [card] = await openFeedWith({
+    ...ARTICLE,
+    image_url: "https://www.news.example/a/1.jpg",
+  })
+
+  expect(card.querySelector("img")?.getAttribute("referrerpolicy")).toBe(
+    "no-referrer"
+  )
+})
+
+test("hides an image that can't be loaded", async () => {
+  const [card] = await openFeedWith({
+    ...ARTICLE,
+    image_url: "https://www.news.example/missing.jpg",
+  })
+
+  fireEvent.error(card.querySelector("img")!)
+
+  expect(card.querySelector("img")).toBeNull()
 })

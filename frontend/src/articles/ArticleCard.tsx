@@ -1,3 +1,6 @@
+import { useState } from "react"
+
+import { ArticleDetails } from "@/articles/ArticleDetails"
 import { ArticleTime } from "@/articles/ArticleTime"
 import type { Article } from "@/articles/useArticles"
 import { Badge } from "@/components/ui/badge"
@@ -12,17 +15,13 @@ import {
 type ArticleCardProps = { article: Article }
 
 export function ArticleCard({ article }: ArticleCardProps) {
+  const hasTags = article.tags.length > 0
+  const hasDetails = Object.keys(article.custom).length > 0
+
   return (
     <article>
       <Card>
-        {article.image_url && (
-          <img
-            src={article.image_url}
-            alt=""
-            loading="lazy"
-            className="h-48 w-full object-cover sm:h-64"
-          />
-        )}
+        {article.image_url && <ArticleImage url={article.image_url} />}
         <CardHeader>
           <CardTitle>
             <h2 className="wrap-anywhere">
@@ -44,16 +43,35 @@ export function ArticleCard({ article }: ArticleCardProps) {
             />
           </CardDescription>
         </CardHeader>
-        {(article.excerpt || article.tags.length > 0) && (
+        {(article.excerpt || hasTags || hasDetails) && (
           <CardContent className="flex flex-col gap-3">
             {article.excerpt && (
               <p className="wrap-anywhere">{article.excerpt}</p>
             )}
-            {article.tags.length > 0 && <TagList tags={article.tags} />}
+            {hasTags && <TagList tags={article.tags} />}
+            {hasDetails && (
+              <ArticleDetails title={article.title} custom={article.custom} />
+            )}
           </CardContent>
         )}
       </Card>
     </article>
+  )
+}
+
+function ArticleImage({ url }: { url: string }) {
+  const [isBroken, setIsBroken] = useState(false)
+
+  if (isBroken) return null
+  return (
+    <img
+      referrerPolicy="no-referrer"
+      src={url}
+      alt=""
+      loading="lazy"
+      onError={() => setIsBroken(true)}
+      className="h-48 w-full object-cover sm:h-64"
+    />
   )
 }
 
