@@ -359,8 +359,13 @@ async def test_accepts_xhtml_and_pages_without_a_content_type(
     assert page.content == b"hello"
 
 
-async def test_refuses_a_malformed_host_name(internet: FakeInternet) -> None:
-    failure = await failure_of(internet, "http://xn--a/")
+@pytest.mark.parametrize(
+    "url",
+    ["http://xn--a/", "http://a..example/", f"http://{'a' * 64}.example/"],
+    ids=["invalid punycode", "empty label", "label over 63 characters"],
+)
+async def test_refuses_a_malformed_host_name(internet: FakeInternet, url: str) -> None:
+    failure = await failure_of(internet, url)
 
     assert failure.kind == FailureKind.BLOCKED_ADDRESS
     assert internet.connections == []

@@ -110,6 +110,7 @@ class FakeInternet:
             return [str(ip_address(host))]
         except ValueError:
             pass
+        host.encode("idna")
         if host not in self._addresses:
             raise OSError("Name or service not known")
         return self._addresses[host]

@@ -79,6 +79,15 @@ async def test_finds_an_advertised_feed_on_another_host(internet: FakeInternet) 
     assert await discovered(internet) == ["https://feeds.example/news"]
 
 
+async def test_an_advertised_feed_with_a_malformed_host_name_is_skipped(
+    internet: FakeInternet,
+) -> None:
+    internet.add_page(HOME, advertise(feed_link("http://a..example/feed")))
+    internet.add_page(f"{SITE}/feed", FEED)
+
+    assert await discovered(internet) == [f"{SITE}/feed"]
+
+
 async def test_advertised_feeds_follow_the_base_address_of_the_page(
     internet: FakeInternet,
 ) -> None:
