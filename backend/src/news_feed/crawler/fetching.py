@@ -41,6 +41,9 @@ class FetchedResponse:
         return self.media_type in WEB_PAGE_TYPES
 
 
+type Fetch = Callable[[str], Awaitable[FetchedResponse]]
+
+
 class Fetcher:
     def __init__(self, network: Network, clock: Clock) -> None:
         self._clock = clock

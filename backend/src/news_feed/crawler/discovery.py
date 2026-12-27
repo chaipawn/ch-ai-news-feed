@@ -5,14 +5,12 @@ import httpx
 from bs4 import BeautifulSoup
 
 from news_feed.crawler.decoding import decode_page
-from news_feed.crawler.fetching import FetchedResponse
+from news_feed.crawler.fetching import Fetch, FetchedResponse
 from news_feed.crawler.models import Candidate, CrawlError
 from news_feed.crawler.plain_text import clean
 from news_feed.crawler.published_lists import read_published_list
 from news_feed.crawler.rules import SourceRules
 from news_feed.crawler.web_links import absolute_url, base_address
-
-type Fetch = Callable[[str], Awaitable[FetchedResponse]]
 
 ADVERTISED_FEEDS = ", ".join(
     f'link[rel~="alternate" i][type^="{media_type}" i][href]'

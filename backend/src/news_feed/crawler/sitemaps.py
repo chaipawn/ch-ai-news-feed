@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
@@ -9,7 +9,7 @@ from lxml import etree  # ty: ignore[missing-module-member]
 from news_feed.crawler.bodies import is_gzip, unpack_gzip
 from news_feed.crawler.dates import parse_article_time
 from news_feed.crawler.decoding import decode_page
-from news_feed.crawler.fetching import FetchedResponse
+from news_feed.crawler.fetching import Fetch, FetchedResponse
 from news_feed.crawler.models import (
     ArticleLink,
     CrawlError,
@@ -45,9 +45,7 @@ def parse_sitemap(response: FetchedResponse) -> Sitemap | None:
     return Sitemap(str(response.url), root) if is_sitemap else None
 
 
-async def list_sitemap(
-    sitemap: Sitemap, timezone: ZoneInfo, fetch: Callable[[str], Awaitable[FetchedResponse]]
-) -> list[ArticleLink]:
+async def list_sitemap(sitemap: Sitemap, timezone: ZoneInfo, fetch: Fetch) -> list[ArticleLink]:
     """Read the sitemap, or the newest sitemaps it lists. Fail only if that finds no article."""
     links = _article_links(sitemap)
     failures: list[CrawlError] = []
