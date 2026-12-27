@@ -1,10 +1,14 @@
 import { render, screen } from "@testing-library/react"
-import { expect, test, vi } from "vitest"
+import { expect, test } from "vitest"
+
+import { articlesRequest, setUpFakeNetwork } from "@/articles/fake-network"
 
 import { App } from "./App"
 
+setUpFakeNetwork()
+
 test("shows the app's name as the page heading", () => {
-  vi.stubGlobal("fetch", () => new Promise(() => {}))
+  articlesRequest.mockReturnValue(new Promise(() => {}))
   render(<App />)
 
   expect(

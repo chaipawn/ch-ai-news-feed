@@ -1,27 +1,38 @@
-import { useInfiniteQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 
 import type { components } from "@/app/api-types"
+import { toSearchParams, type FeedFilters } from "@/articles/useFeedAddress"
 
 export type Article = components["schemas"]["Article"]
+export type SourceRef = components["schemas"]["SourceRef"]
 type ArticlePage = components["schemas"]["ArticlePage"]
 
-export function useArticles() {
+export function useArticles(filters: FeedFilters) {
   return useInfiniteQuery({
-    queryKey: ["articles"],
-    queryFn: ({ pageParam, signal }) => fetchArticles(pageParam, signal),
+    queryKey: ["articles", filters],
+    queryFn: ({ pageParam, signal }) => {
+      const parameters = toSearchParams(filters)
+      if (pageParam) parameters.set("cursor", pageParam)
+      const query = parameters.size > 0 ? `?${parameters}` : ""
+      return fetchJson<ArticlePage>(`/api/articles${query}`, signal)
+    },
     initialPageParam: null as string | null,
-    getNextPageParam: (page: ArticlePage) => page.next_cursor,
+    getNextPageParam: (page) => page.next_cursor,
   })
 }
 
-async function fetchArticles(
-  cursor: string | null,
-  signal: AbortSignal
-): Promise<ArticlePage> {
-  const parameters = cursor ? `?${new URLSearchParams({ cursor })}` : ""
-  const response = await fetch(`/api/articles${parameters}`, { signal })
+export function useSources() {
+  return useQuery({
+    queryKey: ["article-sources"],
+    queryFn: ({ signal }) =>
+      fetchJson<SourceRef[]>("/api/article-sources", signal),
+  })
+}
+
+async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(url, { signal })
   if (!response.ok) {
-    throw new Error(`Listing articles failed with status ${response.status}`)
+    throw new Error(`${url} answered with status ${response.status}`)
   }
   return response.json()
 }

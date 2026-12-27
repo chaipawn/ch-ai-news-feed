@@ -1,56 +1,31 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import type { components } from "@/app/api-types"
 import { App } from "@/app/App"
+import {
+  ARTICLE,
+  articlesRequest,
+  pageBefore,
+  pageOf,
+  serverError,
+  sourcesOf,
+  sourcesRequest,
+  setUpFakeNetwork,
+} from "@/articles/fake-network"
 
 type Article = components["schemas"]["Article"]
 
-const ARTICLE: Article = {
-  id: 1,
-  source: { id: 1, name: "Morning News" },
-  url: "https://www.news.example/a/1",
-  canonical_url: null,
-  title: "Any title",
-  excerpt: null,
-  published_at: null,
-  updated_at: null,
-  author: null,
-  section: null,
-  tags: [],
-  image_url: null,
-  custom: {},
-  first_seen_at: "2026-12-26T12:00:00Z",
-}
-
-const network = vi.fn<typeof fetch>()
+setUpFakeNetwork()
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", network)
   vi.stubEnv("TZ", "America/New_York")
 })
 
 afterEach(() => {
-  cleanup()
-  network.mockReset()
-  vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
-
-function pageOf(...articles: Article[]) {
-  return Response.json({ articles, next_cursor: null })
-}
-
-function pageBefore(nextCursor: string, ...articles: Article[]) {
-  return Response.json({ articles, next_cursor: nextCursor })
-}
 
 function shownTitles() {
   return screen
@@ -58,15 +33,8 @@ function shownTitles() {
     .map((title) => title.textContent)
 }
 
-function serverError() {
-  return Response.json(
-    { error: { code: "internal_error", message: "Something broke." } },
-    { status: 500 }
-  )
-}
-
 async function openFeedWith(...articles: Article[]) {
-  network.mockResolvedValue(pageOf(...articles))
+  articlesRequest.mockResolvedValue(pageOf(...articles))
   render(<App />)
   return screen.findAllByRole("article")
 }
@@ -82,7 +50,7 @@ test("lists the newest articles in the order the API returns them", async () => 
     "ธนาคารกลางเลื่อนประกาศดอกเบี้ย",
     "A small startup opens",
   ])
-  expect(network.mock.calls[0][0]).toBe("/api/articles")
+  expect(articlesRequest.mock.calls[0][0]).toBe("/api/articles")
 })
 
 test("opens the original site in a new tab from the title", async () => {
@@ -179,14 +147,14 @@ test("shows HTML in text from sites as plain text", async () => {
 })
 
 test("says that articles are loading", async () => {
-  network.mockReturnValue(new Promise(() => {}))
+  articlesRequest.mockReturnValue(new Promise(() => {}))
   render(<App />)
 
   expect(screen.getByRole("status").textContent).toBe("Loading articles…")
 })
 
 test("says when there are no articles yet", async () => {
-  network.mockResolvedValue(pageOf())
+  articlesRequest.mockResolvedValue(pageOf())
   render(<App />)
 
   expect(await screen.findByText("No articles yet")).toBeDefined()
@@ -200,7 +168,7 @@ test.each([
     async () => Promise.reject(new TypeError("Failed to fetch")),
   ],
 ])("says when articles can't be loaded because %s", async (_, answer) => {
-  network.mockImplementation(answer)
+  articlesRequest.mockImplementation(answer)
   render(<App />)
 
   const alert = await screen.findByRole("alert")
@@ -209,8 +177,10 @@ test.each([
 })
 
 test("loads the articles when retrying after an error", async () => {
-  network.mockResolvedValueOnce(serverError())
-  network.mockResolvedValueOnce(pageOf({ ...ARTICLE, title: "Back again" }))
+  articlesRequest.mockResolvedValueOnce(serverError())
+  articlesRequest.mockResolvedValueOnce(
+    pageOf({ ...ARTICLE, title: "Back again" })
+  )
   render(<App />)
 
   await userEvent.click(
@@ -232,10 +202,10 @@ test("loads articles while the computer is offline", async () => {
 })
 
 test("adds the next page below the articles already shown", async () => {
-  network.mockResolvedValueOnce(
+  articlesRequest.mockResolvedValueOnce(
     pageBefore("older+1", { ...ARTICLE, id: 3, title: "Newest" })
   )
-  network.mockResolvedValueOnce(
+  articlesRequest.mockResolvedValueOnce(
     pageOf(
       { ...ARTICLE, id: 2, title: "Older" },
       { ...ARTICLE, id: 1, title: "Oldest" }
@@ -249,12 +219,16 @@ test("adds the next page below the articles already shown", async () => {
 
   await screen.findByRole("link", { name: "Oldest" })
   expect(shownTitles()).toEqual(["Newest", "Older", "Oldest"])
-  expect(network.mock.calls[1][0]).toBe("/api/articles?cursor=older%2B1")
+  expect(articlesRequest.mock.calls[1][0]).toBe(
+    "/api/articles?cursor=older%2B1"
+  )
 })
 
 test("offers no more articles after the last page", async () => {
-  network.mockResolvedValueOnce(pageBefore("older", { ...ARTICLE, id: 2 }))
-  network.mockResolvedValueOnce(
+  articlesRequest.mockResolvedValueOnce(
+    pageBefore("older", { ...ARTICLE, id: 2 })
+  )
+  articlesRequest.mockResolvedValueOnce(
     pageOf({ ...ARTICLE, id: 1, title: "The last one" })
   )
   render(<App />)
@@ -268,8 +242,10 @@ test("offers no more articles after the last page", async () => {
 })
 
 test("moves keyboard focus to the first article added", async () => {
-  network.mockResolvedValueOnce(pageBefore("older", { ...ARTICLE, id: 3 }))
-  network.mockResolvedValueOnce(
+  articlesRequest.mockResolvedValueOnce(
+    pageBefore("older", { ...ARTICLE, id: 3 })
+  )
+  articlesRequest.mockResolvedValueOnce(
     pageBefore(
       "oldest",
       { ...ARTICLE, id: 2, title: "First added" },
@@ -287,11 +263,13 @@ test("moves keyboard focus to the first article added", async () => {
 })
 
 test("keeps the articles shown when loading more fails, and retries", async () => {
-  network.mockResolvedValueOnce(
+  articlesRequest.mockResolvedValueOnce(
     pageBefore("older", { ...ARTICLE, id: 2, title: "Newest" })
   )
-  network.mockResolvedValueOnce(serverError())
-  network.mockResolvedValueOnce(pageOf({ ...ARTICLE, id: 1, title: "Older" }))
+  articlesRequest.mockResolvedValueOnce(serverError())
+  articlesRequest.mockResolvedValueOnce(
+    pageOf({ ...ARTICLE, id: 1, title: "Older" })
+  )
   render(<App />)
 
   await userEvent.click(
@@ -337,7 +315,7 @@ test("shows custom fields once their details are opened", async () => {
 test("has no details when an article has no custom fields", async () => {
   const [card] = await openFeedWith({ ...ARTICLE, custom: {} })
 
-  expect(within(card).queryByRole("button")).toBeNull()
+  expect(within(card).queryByRole("button", { name: /^Details/ })).toBeNull()
 })
 
 test("loads images without sending a referrer", async () => {
@@ -360,4 +338,21 @@ test("hides an image that can't be loaded", async () => {
   fireEvent.error(card.querySelector("img")!)
 
   expect(card.querySelector("img")).toBeNull()
+})
+
+test("loads the source names too when retrying after an error", async () => {
+  sourcesRequest.mockResolvedValueOnce(serverError())
+  sourcesRequest.mockResolvedValueOnce(sourcesOf({ id: 7, name: "Tech Daily" }))
+  articlesRequest.mockResolvedValueOnce(serverError())
+  articlesRequest.mockResolvedValueOnce(pageOf(ARTICLE))
+  render(<App />)
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Try again" })
+  )
+  await userEvent.click(await screen.findByRole("combobox", { name: "Source" }))
+
+  expect(
+    await screen.findByRole("option", { name: "Tech Daily" })
+  ).toBeDefined()
 })
