@@ -1,8 +1,10 @@
 from news_feed.crawler.extraction import extract_article
+from news_feed.crawler.feeds import read_feed
 from news_feed.crawler.fetching import Fetcher
 from news_feed.crawler.models import (
     ArticleLink,
     ArticlePage,
+    Candidate,
     CrawlError,
     ExtractedArticle,
     FailureKind,
@@ -16,6 +18,9 @@ READABLE_PAGE_TYPES = {None, "text/html", "application/xhtml+xml"}
 class Crawler:
     def __init__(self, network: Network | None = None, clock: Clock | None = None) -> None:
         self._fetcher = Fetcher(network or SystemNetwork(), clock or SystemClock())
+
+    async def list_articles(self, candidate: Candidate, rules: SourceRules) -> list[ArticleLink]:
+        return read_feed(await self._fetcher.fetch(candidate.url))
 
     async def fetch_article(self, link: ArticleLink) -> ArticlePage:
         response = await self._fetcher.fetch(link.url)

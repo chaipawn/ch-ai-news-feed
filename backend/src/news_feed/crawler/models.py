@@ -1,7 +1,9 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+
+from news_feed.crawler.rules import BuiltInField
 
 
 class FailureKind(StrEnum):
@@ -32,9 +34,29 @@ class CrawlError(Exception):
         return CrawlError(self.kind, str(self), self.status, self.retry_after_seconds)
 
 
+class FieldSource(StrEnum):
+    RULE = "rule"
+    JSON_LD = "json_ld"
+    META = "meta"
+    FEED = "feed"
+    PAGE = "page"
+
+
+@dataclass(frozen=True)
+class Extracted[T]:
+    value: T
+    source: FieldSource
+
+
+@dataclass(frozen=True)
+class Candidate:
+    url: str
+
+
 @dataclass(frozen=True)
 class ArticleLink:
     url: str
+    metadata: Mapping[BuiltInField, Extracted[tuple[str, ...]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -43,19 +65,6 @@ class ArticlePage:
     url: str
     content: bytes
     charset: str | None
-
-
-class FieldSource(StrEnum):
-    RULE = "rule"
-    JSON_LD = "json_ld"
-    META = "meta"
-    PAGE = "page"
-
-
-@dataclass(frozen=True)
-class Extracted[T]:
-    value: T
-    source: FieldSource
 
 
 @dataclass(frozen=True)

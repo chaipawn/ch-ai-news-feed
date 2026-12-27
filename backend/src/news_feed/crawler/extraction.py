@@ -5,11 +5,11 @@ from itertools import islice
 from zoneinfo import ZoneInfo
 
 import httpx
-from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4 import BeautifulSoup, Tag
 
 from news_feed.crawler.dates import parse_article_time
 from news_feed.crawler.decoding import decode_page
-from news_feed.crawler.excerpts import shorten
+from news_feed.crawler.excerpts import MAX_EXCERPT_CHARACTERS, shorten
 from news_feed.crawler.models import (
     ArticlePage,
     CrawlError,
@@ -25,13 +25,13 @@ from news_feed.crawler.page_metadata import (
     read_meta_tags,
     to_raw_metadata,
 )
+from news_feed.crawler.plain_text import clean, visible_text
 from news_feed.crawler.rules import BuiltInField, FieldRule, SourceRules
+from news_feed.crawler.web_links import absolute_url, is_web_link
 
-MAX_EXCERPT_CHARACTERS = 300
 MAX_RULE_VALUE_CHARACTERS = 1000
 MAX_RULE_MATCHES = 50
 MIN_PARAGRAPH_CHARACTERS = 40
-LINE_BREAKING_TAGS = {"br", "div", "li", "p"}
 NON_ARTICLE_TAGS = frozenset({"aside", "figure", "footer", "form", "header", "nav"})
 
 
@@ -56,8 +56,13 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
     def from_meta(*names: str) -> Iterator[tuple[FieldSource, list[str]]]:
         return ((FieldSource.META, _texts(meta.get(name))) for name in names)
 
+    def from_listing(field: BuiltInField) -> Iterator[tuple[FieldSource, tuple[str, ...]]]:
+        listed = page.link.metadata.get(field)
+        if listed:
+            yield listed.source, listed.value
+
     def from_page(name: str) -> tuple[FieldSource, Iterator[str]]:
-        return FieldSource.PAGE, (_visible_text(tag) for tag in _outermost(document, name))
+        return FieldSource.PAGE, (visible_text(tag) for tag in _outermost(document, name))
 
     title = _first_usable(
         (source, _first(values))
@@ -65,6 +70,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
             from_rule(BuiltInField.TITLE),
             *from_json_ld("headline", "name"),
             *from_meta("og:title", "twitter:title"),
+            *from_listing(BuiltInField.TITLE),
             from_page("h1"),
             from_page("title"),
         )
@@ -87,6 +93,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
                 from_rule(BuiltInField.EXCERPT),
                 *from_json_ld("description"),
                 *from_meta("og:description", "description", "twitter:description"),
+                *from_listing(BuiltInField.EXCERPT),
                 (FieldSource.PAGE, _real_paragraphs(document)),
             )
         ),
@@ -96,6 +103,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
                 from_rule(BuiltInField.PUBLISHED_AT),
                 *from_json_ld("datePublished"),
                 *from_meta("article:published_time", "date", "pubdate"),
+                *from_listing(BuiltInField.PUBLISHED_AT),
             )
         ),
         updated_at=_first_usable(
@@ -104,14 +112,16 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
                 from_rule(BuiltInField.UPDATED_AT),
                 *from_json_ld("dateModified"),
                 *from_meta("article:modified_time", "og:updated_time"),
+                *from_listing(BuiltInField.UPDATED_AT),
             )
         ),
         author=_first_usable(
-            (source, ", ".join(value for value in values if not _is_web_link(value)))
+            (source, ", ".join(value for value in values if not is_web_link(value)))
             for source, values in (
                 from_rule(BuiltInField.AUTHOR),
                 *from_json_ld("author"),
                 *from_meta("article:author", "author"),
+                *from_listing(BuiltInField.AUTHOR),
             )
         ),
         section=_first_usable(
@@ -120,6 +130,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
                 from_rule(BuiltInField.SECTION),
                 *from_json_ld("articleSection"),
                 *from_meta("article:section"),
+                *from_listing(BuiltInField.SECTION),
             )
         ),
         tags=_first_usable(
@@ -128,14 +139,16 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
                 from_rule(BuiltInField.TAGS),
                 *from_json_ld("keywords"),
                 *from_meta("article:tag", "news_keywords", "keywords"),
+                *from_listing(BuiltInField.TAGS),
             )
         ),
         image_url=_first_usable(
-            (source, _first(_absolute_url(page.url, value) for value in values))
+            (source, _first(absolute_url(page.url, value) for value in values))
             for source, values in (
                 from_rule(BuiltInField.IMAGE_URL),
                 (FieldSource.JSON_LD, _texts(json_ld.get("image"), key="url")),
                 *from_meta("og:image", "twitter:image"),
+                *from_listing(BuiltInField.IMAGE_URL),
             )
         ),
         custom={name: tuple(values) for name, values in custom_values.items() if values},
@@ -152,7 +165,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
 def _values_from_rule(document: BeautifulSoup, rule: FieldRule) -> list[str]:
     matches = document.select(rule.selector, limit=MAX_RULE_MATCHES)
     texts = (
-        _visible_text(tag) if rule.attribute is None else _attribute_text(tag, rule.attribute)
+        visible_text(tag) if rule.attribute is None else _attribute_text(tag, rule.attribute)
         for tag in matches
     )
     values = (shorten(text, MAX_RULE_VALUE_CHARACTERS) for text in texts)
@@ -161,7 +174,7 @@ def _values_from_rule(document: BeautifulSoup, rule: FieldRule) -> list[str]:
 
 
 def _attribute_text(tag: Tag, name: str) -> str:
-    return _clean(" ".join(tag.get_attribute_list(name)))
+    return clean(" ".join(tag.get_attribute_list(name)))
 
 
 def _override_warnings(
@@ -196,26 +209,12 @@ def _texts(value: object, key: str = "name") -> list[str]:
     """Read text given directly, as an object with the text under `key`, or as a list of either."""
     items = value if isinstance(value, list) else [value]
     texts = [item.get(key) if isinstance(item, dict) else item for item in items]
-    cleaned = [_clean(html.unescape(text)) for text in texts if isinstance(text, str)]
+    cleaned = [clean(html.unescape(text)) for text in texts if isinstance(text, str)]
     return [text for text in cleaned if text]
 
 
-def _clean(text: str) -> str:
-    return " ".join(text.encode(errors="replace").decode().split())
-
-
-def _visible_text(tag: Tag) -> str:
-    parts = []
-    for node in tag.descendants:
-        if type(node) is NavigableString:
-            parts.append(node)
-        elif isinstance(node, Tag) and node.name in LINE_BREAKING_TAGS:
-            parts.append(" ")
-    return _clean("".join(parts))
-
-
 def _without_markup(text: str) -> str:
-    return _visible_text(BeautifulSoup(text, "lxml")) if "<" in text else text
+    return visible_text(BeautifulSoup(text, "lxml")) if "<" in text else text
 
 
 def _outermost(
@@ -232,34 +231,20 @@ def _outermost(
 
 def _real_paragraphs(document: BeautifulSoup) -> Iterator[str]:
     paragraphs = _outermost(document, "p", skipping=NON_ARTICLE_TAGS)
-    texts = (_visible_text(paragraph) for paragraph in paragraphs)
+    texts = (visible_text(paragraph) for paragraph in paragraphs)
     return (text for text in texts if len(text) >= MIN_PARAGRAPH_CHARACTERS)
 
 
-def _split_tags(values: list[str]) -> tuple[str, ...]:
+def _split_tags(values: Iterable[str]) -> tuple[str, ...]:
     tags = (tag.strip() for value in values for tag in value.split(","))
     return tuple(dict.fromkeys(tag for tag in tags if tag))
 
 
 def _canonical_url(document: BeautifulSoup, page_url: httpx.URL) -> str | None:
     link = document.select_one('link[rel~="canonical" i][href]')
-    url = _absolute_url(str(page_url), _clean(str(link["href"]))) if link else None
+    url = absolute_url(str(page_url), clean(str(link["href"]))) if link else None
     return url if url and _site(httpx.URL(url)) == _site(page_url) else None
 
 
 def _site(url: httpx.URL) -> str:
     return url.host.removeprefix("www.")
-
-
-def _absolute_url(base: str, value: str) -> str | None:
-    if not value:
-        return None
-    try:
-        url = httpx.URL(base).join(value)
-        return str(url) if _is_web_link(str(url)) and url.host else None
-    except httpx.InvalidURL, UnicodeError:
-        return None
-
-
-def _is_web_link(value: str) -> bool:
-    return value.lower().startswith(("http://", "https://"))
