@@ -281,6 +281,43 @@ async def test_a_long_wait_on_another_host_does_not_stop_the_search(
     assert await discovered(internet) == [f"{SITE}/feed"]
 
 
+async def test_a_long_wait_after_a_redirect_stops_only_the_host_that_asked(
+    internet: FakeInternet,
+) -> None:
+    internet.add_site("feeds.example", addresses=("93.184.216.35",))
+    internet.add_page(f"{SITE}/feed", redirect("https://feeds.example/news"))
+    internet.add_page("https://feeds.example/news", ASKS_FOR_A_LONG_WAIT)
+    internet.add_page(f"{SITE}/rss", redirect("https://feeds.example/other"))
+    internet.add_page("https://feeds.example/other", FEED)
+    internet.add_page(f"{SITE}/rss.xml", FEED)
+
+    assert await discovered(internet) == [f"{SITE}/rss.xml"]
+    assert internet.requested("https://feeds.example/other") == []
+
+
+async def test_a_long_wait_for_a_redirected_robots_txt_stops_only_the_host_that_asked(
+    internet: FakeInternet,
+) -> None:
+    internet.add_site("feeds.example", addresses=("93.184.216.35",))
+    internet.add_site("limits.example", addresses=("93.184.216.36",))
+    internet.add_page(
+        HOME,
+        advertise(
+            feed_link("https://feeds.example/news"), feed_link("https://limits.example/news")
+        ),
+    )
+    internet.add_page(
+        "https://feeds.example/robots.txt", redirect("https://limits.example/robots.txt")
+    )
+    internet.add_page(
+        "https://limits.example/robots.txt", Reply(503, headers={"Retry-After": "3600"})
+    )
+    internet.add_page(f"{SITE}/feed", FEED)
+
+    assert await discovered(internet) == [f"{SITE}/feed"]
+    assert len(internet.requested("https://limits.example/robots.txt")) == 1
+
+
 @pytest.mark.parametrize(
     ("url", "kind"),
     [

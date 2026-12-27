@@ -25,18 +25,20 @@ class CrawlError(Exception):
         message: str,
         status: int | None = None,
         retry_after_seconds: float | None = None,
+        host: str | None = None,
     ) -> None:
         super().__init__(message)
         self.kind = kind
         self.status = status
         self.retry_after_seconds = retry_after_seconds
+        self.host = host
 
     @property
     def asks_for_long_wait(self) -> bool:
         return (self.retry_after_seconds or 0) > MAX_WAIT_SECONDS
 
     def copy(self) -> CrawlError:
-        return CrawlError(self.kind, str(self), self.status, self.retry_after_seconds)
+        return CrawlError(self.kind, str(self), self.status, self.retry_after_seconds, self.host)
 
 
 class FieldSource(StrEnum):

@@ -1,16 +1,18 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup
 
 from news_feed.crawler.decoding import decode_page
-from news_feed.crawler.fetching import Fetch, FetchedResponse
+from news_feed.crawler.fetching import FetchedResponse
 from news_feed.crawler.models import Candidate, CrawlError
 from news_feed.crawler.plain_text import clean
 from news_feed.crawler.published_lists import read_published_list
 from news_feed.crawler.rules import SourceRules
 from news_feed.crawler.web_links import absolute_url, base_address
+
+type FetchUnlessWaiting = Callable[[str, Mapping[str, CrawlError]], Awaitable[FetchedResponse]]
 
 ADVERTISED_FEEDS = ", ".join(
     f'link[rel~="alternate" i][type^="{media_type}" i][href]'
@@ -23,9 +25,11 @@ MAX_LISTED_SITEMAPS = 10
 
 
 async def discover_candidates(
-    url: str, fetch: Fetch, sitemaps_in_robots_txt: Callable[[httpx.URL], Awaitable[list[str]]]
+    url: str,
+    fetch: FetchUnlessWaiting,
+    sitemaps_in_robots_txt: Callable[[httpx.URL], Awaitable[list[str]]],
 ) -> list[Candidate]:
-    given = await fetch(url)
+    given = await fetch(url, {})
     search = _Search(fetch)
     given_is_candidate = await search.check(given)
     advertised_feeds = [] if given_is_candidate else _advertised_feeds(given)
@@ -44,7 +48,7 @@ async def discover_candidates(
 class _Search:
     """Checks addresses one by one, and leaves a host alone once it asks for a long wait."""
 
-    def __init__(self, fetch: Fetch) -> None:
+    def __init__(self, fetch: FetchUnlessWaiting) -> None:
         self._fetch = fetch
         self._is_candidate: dict[str, bool] = {}
         self._long_waits: dict[str, CrawlError] = {}
@@ -81,14 +85,11 @@ class _Search:
             return False
 
     async def _fetch_unless_told_to_wait(self, address: str) -> FetchedResponse:
-        host = httpx.URL(address).host
-        if host in self._long_waits:
-            raise self._long_waits[host].copy()
         try:
-            return await self._fetch(address)
+            return await self._fetch(address, self._long_waits)
         except CrawlError as failure:
-            if failure.asks_for_long_wait:
-                self._long_waits[host] = failure
+            if failure.host and failure.asks_for_long_wait:
+                self._long_waits.setdefault(failure.host, failure)
             raise
 
 

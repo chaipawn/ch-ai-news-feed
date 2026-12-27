@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -51,8 +51,17 @@ class Fetcher:
         self._robots = RobotsGate(USER_AGENT, clock, self._read_robots_txt)
         self._transport = _PublicOnlyTransport(network, clock)
 
-    async def fetch(self, url: str) -> FetchedResponse:
-        return await self._follow(_parse(url), self._robots.required_delay)
+    async def fetch(
+        self, url: str, long_waits: Mapping[str, CrawlError] | None = None
+    ) -> FetchedResponse:
+        """Send nothing to a host in `long_waits`, even after a redirect, but raise its failure."""
+
+        async def required_delay(hop: httpx.URL) -> float:
+            if long_waits and hop.host in long_waits:
+                raise long_waits[hop.host].copy()
+            return await self._robots.required_delay(hop)
+
+        return await self._follow(_parse(url), required_delay)
 
     async def sitemaps_in_robots_txt(self, page: httpx.URL) -> list[str]:
         return await self._robots.sitemaps(page)
@@ -128,6 +137,7 @@ class Fetcher:
             message,
             status=response.status_code,
             retry_after_seconds=wait,
+            host=url.host,
         )
 
 

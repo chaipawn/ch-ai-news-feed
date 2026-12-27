@@ -77,6 +77,7 @@ class RobotsGate:
                 f"Could not read robots.txt: {failure}",
                 status=failure.status,
                 retry_after_seconds=failure.retry_after_seconds,
+                host=failure.host,
             )
         return Protego.parse(content.decode("utf-8-sig", errors="replace"))
 

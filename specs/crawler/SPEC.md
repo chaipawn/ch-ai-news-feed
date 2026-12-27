@@ -30,7 +30,7 @@ These are tried in order, and every one that lists at least one article is retur
 5. `/sitemap.xml`, `/news-sitemap.xml`
 
 - An address that can't be fetched fails the whole discovery. Any other address that fails is skipped.
-- Once a host asks for a wait of over 60 seconds, it gets no more requests. If nothing was found, that failure is raised.
+- Once a host asks for a wait of over 60 seconds, it gets no more requests, even through a redirect from another host. Other hosts are still tried. If nothing was found, that failure is raised.
 - Discovery usually takes 25 seconds or more, because of the gap between requests.
 - If nothing is found, the user can give a feed address, or a listing page with an `article_links` rule.
 
@@ -111,7 +111,7 @@ Each field uses the first source that gives a usable value, and records which on
 | `not_parseable` | Not the expected kind of content, or a link rule that found nothing |
 | `missing_title` | The page has no title |
 
-A failed article never affects the others. If `retry_after_seconds` is over 60, the caller should stop the whole source, because the crawler stops only that request.
+A failed article never affects the others. `host` names the host that gave an error status, which after a redirect may not be the one requested. If `retry_after_seconds` is over 60, the caller should stop the whole source, because the crawler stops only that request.
 
 ## Lasting decisions
 
