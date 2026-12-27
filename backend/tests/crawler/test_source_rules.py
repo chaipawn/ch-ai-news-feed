@@ -165,6 +165,20 @@ async def test_a_rule_whose_value_cannot_be_used_warns_and_falls_back() -> None:
     )
 
 
+async def test_a_rule_whose_value_cannot_be_used_warns_when_no_other_source_has_the_field() -> None:
+    article = await extract(
+        "<time>Yesterday</time>",
+        rules=overriding(BuiltInField.PUBLISHED_AT, FieldRule("time")),
+    )
+
+    assert article.published_at is None
+    assert article.warnings == (
+        RuleWarning(
+            "published_at", "The rule for 'published_at' matched, but its value can't be used"
+        ),
+    )
+
+
 async def test_a_custom_rule_that_matches_nothing_warns_and_has_no_value() -> None:
     article = await extract_custom(FieldRule("b", attribute="data-id"), "<b>Text</b>")
 
