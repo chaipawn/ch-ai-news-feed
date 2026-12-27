@@ -79,4 +79,4 @@ class ArticleQuery:
 @dataclass(frozen=True)
 class ArticlePage:
     articles: tuple[Article, ...]
-    next_cursor: str | None = None
+    next_cursor: str | None

@@ -3,10 +3,12 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.responses import JSONResponse
 
 from news_feed import articles
-from news_feed.articles import Articles
+from news_feed.articles import Articles, InvalidQueryError
 from news_feed.database import Database
 from news_feed.errors import error_response
 from news_feed.request_checks import RequestChecks
@@ -24,10 +26,22 @@ def create_app(database_path: Path, web_app_path: Path, now: Callable[[], dateti
 
     app = FastAPI(title="News feed", lifespan=open_database)
     app.add_middleware(RequestChecks)
+    app.add_exception_handler(RequestValidationError, _explain_invalid_value)
+    app.add_exception_handler(InvalidQueryError, _explain_invalid_query)
     app.include_router(articles.router)
     app.mount("/api", error_response(404, "not_found", "There is nothing at this API address."))
     app.frontend("/", directory=web_app_path, fallback=None, check_dir=False)
     return app
+
+
+async def _explain_invalid_value(request: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, RequestValidationError)
+    first = error.errors()[0]
+    return error_response(422, "invalid_request", f"{first['loc'][-1]}: {first['msg']}")
+
+
+async def _explain_invalid_query(request: Request, error: Exception) -> JSONResponse:
+    return error_response(422, "invalid_request", str(error))
 
 
 def utc_now() -> datetime:

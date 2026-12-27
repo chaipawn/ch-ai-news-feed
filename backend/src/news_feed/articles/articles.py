@@ -57,10 +57,22 @@ class Articles:
     def list_articles(self, query: ArticleQuery) -> ArticlePage:
         if not 1 <= query.limit <= MAX_LIMIT:
             raise InvalidQueryError(f"The limit must be from 1 to {MAX_LIMIT}, not {query.limit}.")
+        try:
+            rows = self._rows_for(query)
+        except OverflowError as error:
+            raise InvalidQueryError("The source or a time is out of range.") from error
+        listed = rows[: query.limit]
+        has_more = len(rows) > query.limit
+        return ArticlePage(
+            articles=tuple(_to_article(row) for row in listed),
+            next_cursor=to_cursor(_position_of(listed[-1])) if has_more else None,
+        )
+
+    def _rows_for(self, query: ArticleQuery) -> list[sqlite3.Row]:
         conditions = conditions_for(query)
         with self._database.transaction() as connection:
             connection.row_factory = sqlite3.Row
-            rows = connection.execute(
+            return connection.execute(
                 "SELECT articles.*, article_sources.name AS source_name"
                 " FROM articles JOIN article_sources ON article_sources.id = articles.source_id"
                 f" WHERE {' AND '.join(['TRUE', *(condition.sql for condition in conditions)])}"
@@ -70,12 +82,6 @@ class Articles:
                     query.limit + 1,
                 ],
             ).fetchall()
-        listed = rows[: query.limit]
-        has_more = len(rows) > query.limit
-        return ArticlePage(
-            articles=tuple(_to_article(row) for row in listed),
-            next_cursor=to_cursor(_position_of(listed[-1])) if has_more else None,
-        )
 
 
 def _position_of(row: sqlite3.Row) -> Position:
