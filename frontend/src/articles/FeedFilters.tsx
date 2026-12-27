@@ -2,7 +2,7 @@ import { XIcon } from "lucide-react"
 import { useState, type Ref, type SubmitEvent } from "react"
 
 import { useSources, type SourceRef } from "@/articles/useArticles"
-import type { FeedFilters as Filters } from "@/articles/useFeedAddress"
+import type { Filters } from "@/articles/useFeedAddress"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {

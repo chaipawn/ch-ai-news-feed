@@ -6,7 +6,7 @@ import {
   NO_FILTERS,
   toSearchParams,
   useFeedAddress,
-  type FeedFilters as Filters,
+  type Filters,
 } from "@/articles/useFeedAddress"
 
 export function FeedPage() {

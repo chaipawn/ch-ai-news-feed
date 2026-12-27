@@ -1,13 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 
 import type { components } from "@/app/api-types"
-import { toSearchParams, type FeedFilters } from "@/articles/useFeedAddress"
+import { toSearchParams, type Filters } from "@/articles/useFeedAddress"
 
 export type Article = components["schemas"]["Article"]
 export type SourceRef = components["schemas"]["SourceRef"]
 type ArticlePage = components["schemas"]["ArticlePage"]
 
-export function useArticles(filters: FeedFilters) {
+export function useArticles(filters: Filters) {
   return useInfiniteQuery({
     queryKey: ["articles", filters],
     queryFn: ({ pageParam, signal }) => {

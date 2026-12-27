@@ -1,12 +1,12 @@
 import { useMemo, useSyncExternalStore } from "react"
 
-export type FeedFilters = {
+export type Filters = {
   source: number | null
   tag: string | null
   q: string | null
 }
 
-export const NO_FILTERS: FeedFilters = { source: null, tag: null, q: null }
+export const NO_FILTERS: Filters = { source: null, tag: null, q: null }
 
 export function useFeedAddress() {
   const search = useSyncExternalStore(
@@ -17,7 +17,7 @@ export function useFeedAddress() {
   return { filters, openFeedWith }
 }
 
-export function toSearchParams(filters: FeedFilters) {
+export function toSearchParams(filters: Filters) {
   return new URLSearchParams(
     Object.entries(filters)
       .filter(([, value]) => value !== null)
@@ -25,7 +25,7 @@ export function toSearchParams(filters: FeedFilters) {
   )
 }
 
-function toFilters(search: string): FeedFilters {
+function toFilters(search: string): Filters {
   const parameters = new URLSearchParams(search)
   return {
     source: Number(parameters.get("source")) || null,
@@ -34,7 +34,7 @@ function toFilters(search: string): FeedFilters {
   }
 }
 
-function openFeedWith(filters: FeedFilters) {
+function openFeedWith(filters: Filters) {
   const parameters = toSearchParams(filters).toString()
   const search = parameters && `?${parameters}`
   if (search === window.location.search) return

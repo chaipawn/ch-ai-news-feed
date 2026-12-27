@@ -9,7 +9,7 @@ import { useState } from "react"
 
 import { ArticleCard } from "@/articles/ArticleCard"
 import { useArticles } from "@/articles/useArticles"
-import { toSearchParams, type FeedFilters } from "@/articles/useFeedAddress"
+import { toSearchParams, type Filters } from "@/articles/useFeedAddress"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,7 +23,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 
 type ArticleListProps = {
-  filters: FeedFilters
+  filters: Filters
   onSelectTag: (tag: string) => void
   onSelectSource: (source: number) => void
   onClearFilters: () => void
