@@ -16,7 +16,12 @@ from news_feed.crawler.models import (
     FailureKind,
     FieldSource,
 )
-from news_feed.crawler.page_metadata import find_article, read_json_ld, read_meta_tags
+from news_feed.crawler.page_metadata import (
+    find_article,
+    read_json_ld,
+    read_meta_tags,
+    to_raw_metadata,
+)
 from news_feed.crawler.rules import SourceRules
 
 MIN_PARAGRAPH_CHARACTERS = 40
@@ -26,7 +31,8 @@ NON_ARTICLE_TAGS = frozenset({"aside", "figure", "footer", "form", "header", "na
 
 def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
     document = BeautifulSoup(decode_page(page.content, page.charset), "lxml")
-    json_ld = find_article(read_json_ld(document))
+    json_ld_blocks = read_json_ld(document)
+    json_ld = find_article(json_ld_blocks)
     meta = read_meta_tags(document)
     timezone = ZoneInfo(rules.timezone)
 
@@ -107,6 +113,7 @@ def extract_article(page: ArticlePage, rules: SourceRules) -> ExtractedArticle:
                 *from_meta("og:image", "twitter:image"),
             )
         ),
+        raw_metadata=to_raw_metadata(json_ld_blocks, meta),
     )
 
 

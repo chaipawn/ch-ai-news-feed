@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from crawler.article_pages import LINK, extract, extract_bytes, json_ld, meta, news_article
@@ -319,3 +321,104 @@ async def test_reads_a_page_with_very_deep_nesting(nested: str) -> None:
 
     assert article.title == Extracted("Any title", PAGE)
     assert article.excerpt is None
+
+
+async def test_raw_metadata_holds_the_json_ld_and_meta_tags_as_json() -> None:
+    website = {"@type": "WebSite", "name": "เว็บข่าว"}
+    story = {"@type": "NewsArticle", "headline": "Flood", "wordCount": 120, "isPartOf": None}
+
+    article = await extract(
+        json_ld(website),
+        json_ld(story),
+        meta("og:title", "น้ำท่วม"),
+        meta("article:tag", "flood"),
+        meta("article:tag", "weather"),
+    )
+
+    assert json.loads(article.raw_metadata) == {
+        "json_ld": [website, story],
+        "meta": {"og:title": ["น้ำท่วม"], "article:tag": ["flood", "weather"]},
+    }
+
+
+async def test_raw_metadata_of_a_page_without_any_is_empty() -> None:
+    assert json.loads((await extract()).raw_metadata) == {"json_ld": [], "meta": {}}
+
+
+@pytest.mark.parametrize(
+    "name", ["articleBody", "text", "schema:articleBody", "https://schema.org/text", "ArticleBody"]
+)
+async def test_raw_metadata_leaves_out_article_text_at_every_depth(name: str) -> None:
+    article = await extract(
+        json_ld({"@graph": [{"headline": "Flood", name: "Short", "hasPart": [{name: ["Short"]}]}]})
+    )
+
+    assert json.loads(article.raw_metadata)["json_ld"] == [
+        {"@graph": [{"headline": "Flood", "hasPart": [{}]}]}
+    ]
+
+
+async def test_raw_metadata_leaves_out_long_strings_under_any_name() -> None:
+    longest_kept = "ก" * 1000
+    too_long = "ก" * 1001
+
+    article = await extract(
+        json_ld({"a": longest_kept, "b": too_long, "c": {"d": [too_long, "e"]}, too_long: "f"}),
+        json_ld(too_long),
+        meta("description", too_long),
+        meta("og:description", longest_kept),
+    )
+
+    assert json.loads(article.raw_metadata) == {
+        "json_ld": [{"a": longest_kept, "c": {"d": ["e"]}}],
+        "meta": {"description": [], "og:description": [longest_kept]},
+    }
+
+
+async def test_oversized_raw_metadata_drops_only_the_largest_entries() -> None:
+    thai_text = "ก" * 900
+    story = {"@type": "NewsArticle", "headline": "Flood"}
+
+    article = await extract(
+        json_ld({"@type": "ItemList", "itemListElement": [thai_text] * 20}),
+        json_ld(story),
+        *[meta("article:tag", thai_text)] * 10,
+        meta("og:title", "Flood"),
+    )
+
+    assert len(article.raw_metadata.encode()) <= 64 * 1024
+    assert json.loads(article.raw_metadata) == {
+        "json_ld": [story],
+        "meta": {"article:tag": [thai_text] * 10, "og:title": ["Flood"]},
+    }
+
+
+async def test_raw_metadata_fills_the_limit_when_there_are_many_small_entries() -> None:
+    article = await extract(*(meta(f"tag-{number}", "น้ำ") for number in range(10_000)))
+
+    assert 64 * 1024 - 100 < len(article.raw_metadata.encode()) <= 64 * 1024
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("NaN", None), ("-Infinity", None), ("1e999", None), (r'"Bad \ud800"', "Bad ?")],
+)
+async def test_raw_metadata_is_valid_when_the_page_has_values_json_cannot_hold(
+    value: str, expected: object
+) -> None:
+    block = f'<script type="application/ld+json">{{"value": {value}}}</script>'
+
+    article = await extract(block)
+
+    article.raw_metadata.encode()
+    assert json.loads(article.raw_metadata)["json_ld"] == [{"value": expected}]
+
+
+async def test_raw_metadata_skips_json_ld_that_is_nested_too_deeply() -> None:
+    deep = "[" * 5_000 + "]" * 5_000
+
+    article = await extract(
+        f'<script type="application/ld+json">{deep}</script>', json_ld({"name": "Flood"})
+    )
+
+    assert json.loads(article.raw_metadata)["json_ld"] == [{"name": "Flood"}]

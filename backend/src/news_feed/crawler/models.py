@@ -74,3 +74,4 @@ class ExtractedArticle:
     section: Extracted[str] | None
     tags: Extracted[tuple[str, ...]] | None
     image_url: Extracted[str] | None
+    raw_metadata: str
