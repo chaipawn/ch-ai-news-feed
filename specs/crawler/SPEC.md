@@ -37,7 +37,7 @@ These are tried in order, and every one that lists at least one article is retur
 ## Listing articles
 
 - Reads RSS, Atom, news sitemaps, sitemap indexes, and listing pages. Feeds and sitemaps are told apart by content.
-- Links are absolute `http` or `https` addresses, without repeats.
+- Links are absolute `http` or `https` addresses, without `#fragment`s or repeats. Links to parts of one page count as the same link.
 - Only sitemap entries with news data count as articles, so a sitemap of static pages lists nothing.
 - At most 5 sitemaps are read from an index, newest first. Among sitemaps with the same date or none, those with `news` in their path come first.
 - One failing sitemap in an index doesn't lose the others.

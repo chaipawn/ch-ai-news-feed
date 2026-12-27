@@ -718,6 +718,23 @@ async def test_an_element_may_link_to_its_article_more_than_once() -> None:
     assert links == [ArticleLink(ARTICLE_URL)]
 
 
+async def test_links_to_parts_of_the_same_page_count_as_one_link() -> None:
+    links = await listed_from_page(
+        '<div class="card"><a href="/a/1">Flood</a><a href="/a/1#comments">3 comments</a></div>',
+        rule=FieldRule(".card"),
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL)]
+
+
+async def test_an_article_also_linked_by_its_comments_is_listed_once() -> None:
+    links = await listed_from_page(
+        '<a href="/a/1#comments">3 comments</a><a href="/a/1">Flood</a>', rule=FieldRule("a")
+    )
+
+    assert links == [ArticleLink(ARTICLE_URL)]
+
+
 async def test_an_element_with_links_to_different_pages_is_skipped() -> None:
     links = await listed_from_page(
         '<div class="card"><a href="/weather">Weather</a><a href="/a/2">Drought</a></div>',
