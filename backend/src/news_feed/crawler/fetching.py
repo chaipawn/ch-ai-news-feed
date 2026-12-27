@@ -141,6 +141,26 @@ class Fetcher:
         )
 
 
+class FetchSession:
+    """Fetches for one task, and leaves a host alone once it asks for a long wait."""
+
+    def __init__(self, fetcher: Fetcher) -> None:
+        self._fetcher = fetcher
+        self._long_waits: dict[str, CrawlError] = {}
+
+    @property
+    def first_long_wait(self) -> CrawlError | None:
+        return next(iter(self._long_waits.values()), None)
+
+    async def fetch(self, url: str) -> FetchedResponse:
+        try:
+            return await self._fetcher.fetch(url, self._long_waits)
+        except CrawlError as failure:
+            if failure.host and failure.asks_for_long_wait:
+                self._long_waits.setdefault(failure.host, failure)
+            raise
+
+
 def _is_temporary(failure: CrawlError) -> bool:
     return failure.kind == FailureKind.TIMEOUT or failure.status in TEMPORARY_STATUSES
 

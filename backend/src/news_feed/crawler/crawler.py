@@ -2,7 +2,7 @@ from zoneinfo import ZoneInfo
 
 from news_feed.crawler.discovery import discover_candidates
 from news_feed.crawler.extraction import extract_article
-from news_feed.crawler.fetching import FetchedResponse, Fetcher
+from news_feed.crawler.fetching import FetchedResponse, Fetcher, FetchSession
 from news_feed.crawler.listing_page import read_listing_page
 from news_feed.crawler.models import (
     ArticleLink,
@@ -23,7 +23,7 @@ class Crawler:
 
     async def discover(self, url: str) -> list[Candidate]:
         return await discover_candidates(
-            url, self._fetcher.fetch, self._fetcher.sitemaps_in_robots_txt
+            url, FetchSession(self._fetcher), self._fetcher.sitemaps_in_robots_txt
         )
 
     async def list_articles(self, candidate: Candidate, rules: SourceRules) -> list[ArticleLink]:
@@ -31,8 +31,9 @@ class Crawler:
             if rules.article_links is None:
                 raise InvalidRuleError("A listing page needs an article_links rule")
             return read_listing_page(await self._fetch_web_page(candidate.url), rules.article_links)
-        response = await self._fetcher.fetch(candidate.url)
-        return await read_published_list(response, ZoneInfo(rules.timezone), self._fetcher.fetch)
+        session = FetchSession(self._fetcher)
+        response = await session.fetch(candidate.url)
+        return await read_published_list(response, ZoneInfo(rules.timezone), session.fetch)
 
     async def fetch_article(self, link: ArticleLink) -> ArticlePage:
         response = await self._fetch_web_page(link.url)

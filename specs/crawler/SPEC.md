@@ -40,7 +40,7 @@ These are tried in order, and every one that lists at least one article is retur
 - Links are absolute `http` or `https` addresses, without `#fragment`s or repeats. Links to parts of one page count as the same link.
 - Only sitemap entries with news data count as articles, so a sitemap of static pages lists nothing.
 - At most 5 sitemaps are read from an index, newest first. Among sitemaps with the same date or none, those with `news` in their path come first.
-- One failing sitemap in an index doesn't lose the others.
+- One failing sitemap in an index doesn't lose the others. A host that asks for a wait of over 60 seconds gets no more requests, but sitemaps on other hosts are still read.
 - On a listing page, a matched element without its own link uses the one link inside it. An element with several different links is skipped.
 
 ## Extracting an article

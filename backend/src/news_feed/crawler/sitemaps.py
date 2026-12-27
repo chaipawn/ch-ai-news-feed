@@ -56,8 +56,6 @@ async def list_sitemap(sitemap: Sitemap, timezone: ZoneInfo, fetch: Fetch) -> li
                 raise CrawlError(FailureKind.NOT_PARSEABLE, f"Expected a sitemap at {url}")
         except CrawlError as failure:
             failures.append(failure)
-            if failure.asks_for_long_wait:
-                break
         else:
             for link in _article_links(child).values():
                 links.setdefault(link.url, link)

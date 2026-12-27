@@ -1,18 +1,16 @@
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup
 
 from news_feed.crawler.decoding import decode_page
-from news_feed.crawler.fetching import FetchedResponse
+from news_feed.crawler.fetching import FetchedResponse, FetchSession
 from news_feed.crawler.models import Candidate, CrawlError
 from news_feed.crawler.plain_text import clean
 from news_feed.crawler.published_lists import read_published_list
 from news_feed.crawler.rules import SourceRules
 from news_feed.crawler.web_links import absolute_url, base_address
-
-type FetchUnlessWaiting = Callable[[str, Mapping[str, CrawlError]], Awaitable[FetchedResponse]]
 
 ADVERTISED_FEEDS = ", ".join(
     f'link[rel~="alternate" i][type^="{media_type}" i][href]'
@@ -26,11 +24,11 @@ MAX_LISTED_SITEMAPS = 10
 
 async def discover_candidates(
     url: str,
-    fetch: FetchUnlessWaiting,
+    session: FetchSession,
     sitemaps_in_robots_txt: Callable[[httpx.URL], Awaitable[list[str]]],
 ) -> list[Candidate]:
-    given = await fetch(url, {})
-    search = _Search(fetch)
+    given = await session.fetch(url)
+    search = _Search(session)
     given_is_candidate = await search.check(given)
     advertised_feeds = [] if given_is_candidate else _advertised_feeds(given)
     listed_sitemaps = await sitemaps_in_robots_txt(given.url)
@@ -46,18 +44,17 @@ async def discover_candidates(
 
 
 class _Search:
-    """Checks addresses one by one, and leaves a host alone once it asks for a long wait."""
+    """Checks addresses one by one, and remembers which of them list articles."""
 
-    def __init__(self, fetch: FetchUnlessWaiting) -> None:
-        self._fetch = fetch
+    def __init__(self, session: FetchSession) -> None:
+        self._session = session
         self._is_candidate: dict[str, bool] = {}
-        self._long_waits: dict[str, CrawlError] = {}
 
     async def try_address(self, address: str) -> None:
         if address in self._is_candidate:
             return
         try:
-            response = await self._fetch_unless_told_to_wait(address)
+            response = await self._session.fetch(address)
         except CrawlError:
             return
         if str(response.url) not in self._is_candidate:
@@ -71,26 +68,16 @@ class _Search:
     def result(self) -> list[Candidate]:
         """Fail if nothing was found but a host asked for a wait, as it may still offer a feed."""
         found = [Candidate(url) for url, is_candidate in self._is_candidate.items() if is_candidate]
-        if self._long_waits and not found:
-            raise next(iter(self._long_waits.values()))
+        if self._session.first_long_wait and not found:
+            raise self._session.first_long_wait
         return found
 
     async def _lists_articles(self, response: FetchedResponse) -> bool:
         timezone = ZoneInfo(SourceRules().timezone)
         try:
-            return bool(
-                await read_published_list(response, timezone, self._fetch_unless_told_to_wait)
-            )
+            return bool(await read_published_list(response, timezone, self._session.fetch))
         except CrawlError:
             return False
-
-    async def _fetch_unless_told_to_wait(self, address: str) -> FetchedResponse:
-        try:
-            return await self._fetch(address, self._long_waits)
-        except CrawlError as failure:
-            if failure.host and failure.asks_for_long_wait:
-                self._long_waits.setdefault(failure.host, failure)
-            raise
 
 
 def _advertised_feeds(page: FetchedResponse) -> list[str]:

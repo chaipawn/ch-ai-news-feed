@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from crawler.article_pages import meta
-from crawler.fake_internet import FakeInternet, Reply
+from crawler.fake_internet import FakeInternet, Reply, redirect
 from crawler.feed_documents import (
     ARTICLE_URL,
     atom,
@@ -625,6 +625,17 @@ async def test_an_index_is_left_alone_after_the_site_asks_for_a_long_wait() -> N
 
     assert await listed_from(internet) == [article_url("a")]
     assert internet.requested(child_url("c")) == []
+
+
+async def test_a_long_wait_on_another_host_does_not_lose_the_other_sitemaps() -> None:
+    internet = internet_with_index(child("a"), child("b"), child("c"), working="c")
+    internet.add_site("maps.example", addresses=("93.184.216.35",))
+    internet.add_page(child_url("a"), redirect("https://maps.example/a.xml"))
+    internet.add_page("https://maps.example/a.xml", Reply(429, headers={"Retry-After": "3600"}))
+    internet.add_page(child_url("b"), redirect("https://maps.example/b.xml"))
+
+    assert await listed_from(internet) == [article_url("c")]
+    assert internet.requested("https://maps.example/b.xml") == []
 
 
 async def test_an_index_inside_an_index_is_not_followed() -> None:
