@@ -1,10 +1,9 @@
 import json
 import sqlite3
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
-from typing import NamedTuple
+from datetime import datetime
 
-from news_feed.articles.cursors import Position, to_cursor, to_position
+from news_feed.articles.cursors import Position, to_cursor
 from news_feed.articles.links import comparable_link, is_web_link
 from news_feed.articles.models import (
     Article,
@@ -17,15 +16,11 @@ from news_feed.articles.models import (
     NewArticle,
     SourceRef,
 )
-from news_feed.articles.sort_time import sort_time
+from news_feed.articles.search import conditions_for, searchable_text
+from news_feed.articles.sort_time import sort_time, time_as_text
 from news_feed.database import Database
 
 MAX_LIMIT = 100
-
-
-class Condition(NamedTuple):
-    sql: str
-    values: tuple[str | int, ...]
 
 
 class Articles:
@@ -62,7 +57,7 @@ class Articles:
     def list_articles(self, query: ArticleQuery) -> ArticlePage:
         if not 1 <= query.limit <= MAX_LIMIT:
             raise InvalidQueryError(f"The limit must be from 1 to {MAX_LIMIT}, not {query.limit}.")
-        conditions = _conditions(query)
+        conditions = conditions_for(query)
         with self._database.transaction() as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
@@ -81,24 +76,6 @@ class Articles:
             articles=tuple(_to_article(row) for row in listed),
             next_cursor=to_cursor(_position_of(listed[-1])) if has_more else None,
         )
-
-
-def _conditions(query: ArticleQuery) -> list[Condition]:
-    conditions = []
-    if query.source_id is not None:
-        conditions.append(Condition("source_id = ?", (query.source_id,)))
-    if query.tag is not None:
-        has_tag = "(section = ? OR EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?))"
-        conditions.append(Condition(has_tag, (query.tag, query.tag)))
-    if query.since is not None:
-        conditions.append(Condition("sort_time >= ?", (_to_text(query.since),)))
-    if query.until is not None:
-        conditions.append(Condition("sort_time < ?", (_to_text(query.until),)))
-    if query.cursor is not None:
-        position = to_position(query.cursor)
-        is_after = "(sort_time, articles.id) < (?, ?)"
-        conditions.append(Condition(is_after, (position.sort_time, position.article_id)))
-    return conditions
 
 
 def _position_of(row: sqlite3.Row) -> Position:
@@ -128,17 +105,17 @@ def _add_if_new(
         "canonical_url": canonical_url,
         "title": article.title,
         "excerpt": article.excerpt,
-        "published_at": _to_text(published.at) if published else None,
+        "published_at": time_as_text(published.at) if published else None,
         "published_is_date_only": published.is_date_only if published else None,
-        "updated_at": _to_text(updated.at) if updated else None,
+        "updated_at": time_as_text(updated.at) if updated else None,
         "updated_is_date_only": updated.is_date_only if updated else None,
         "author": article.author,
         "section": article.section,
         "tags": json.dumps(article.tags, ensure_ascii=False),
         "image_url": _web_link_or_none(article.image_url),
         "custom": json.dumps(dict(article.custom), ensure_ascii=False),
-        "first_seen_at": _to_text(first_seen),
-        "sort_time": _to_text(sort_time(published, first_seen)),
+        "first_seen_at": time_as_text(first_seen),
+        "sort_time": time_as_text(sort_time(published, first_seen)),
     }
     inserted = connection.execute(
         f"INSERT INTO articles ({', '.join(values)})"
@@ -151,6 +128,10 @@ def _add_if_new(
         connection.execute(
             "INSERT INTO article_raw_metadata (article_id, raw_metadata) VALUES (?, ?)",
             (inserted.lastrowid, article.raw_metadata),
+        )
+        connection.execute(
+            "INSERT INTO article_search (rowid, text) VALUES (?, ?)",
+            (inserted.lastrowid, searchable_text(article)),
         )
     connection.executemany(
         "INSERT OR IGNORE INTO article_links (link) VALUES (?)",
@@ -184,10 +165,6 @@ def _to_article(row: sqlite3.Row) -> Article:
 
 def _to_article_time(at: str | None, is_date_only: int | None) -> ArticleTime | None:
     return ArticleTime(datetime.fromisoformat(at), bool(is_date_only)) if at else None
-
-
-def _to_text(at: datetime) -> str:
-    return at.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def _web_link_or_none(url: str | None) -> str | None:
