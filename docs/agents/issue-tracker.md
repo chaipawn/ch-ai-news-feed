@@ -6,6 +6,7 @@ New specs, plans, and tasks for this repo live as GitHub issues in `chaipawn/ch-
 
 - **Spec and plan**: one parent issue per change, with both in the issue body. Keep the body current with `gh issue edit <number> --body-file <file>`.
 - **Tasks**: one sub-issue of the parent per task. For one or two tasks, use a checklist in the parent issue instead.
+- **Progress**: track progress by closing sub-issues; don't write progress in the parent issue body.
 
 ## Conventions
 
