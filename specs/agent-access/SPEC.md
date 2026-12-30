@@ -4,6 +4,8 @@ Lets a person's own AI agent list the articles the app has collected, so it can 
 
 It works when the answer includes the matching articles for the day asked about, and nothing from outside the feed.
 
+Code: `backend/src/news_feed/agent_access/`. Tests: `backend/tests/specs/` and `backend/tests/agent_access/`. Setup: [README](../../README.md).
+
 Rules and examples: [listing-articles.feature](listing-articles.feature). How articles are saved, dated, ordered and searched: [articles](../articles/SPEC.md).
 
 ## Out of scope
@@ -28,6 +30,9 @@ Rules and examples: [listing-articles.feature](listing-articles.feature). How ar
 | Sources are chosen by name, not id | People and agents say names, and an unknown id gives an empty list that looks like "no news" |
 | Article text is shown unchanged, with a warning | Hiding suspicious text would miss some, and could hide real news |
 | Mistakes are refused, never corrected | A corrected request could answer a different question without the agent knowing |
+| The MCP library's low-level `Server`, not its `MCPServer` | `MCPServer` ignores inputs that don't exist, and adds its own words before each refusal |
+| No MCP sessions | With sessions, agents on the older MCP protocol fail after the app restarts |
+| Replies are plain text, with the app's own words in a separate part before the articles | An article's text is harder to mistake for the app's words |
 
 ## Targets
 
@@ -36,5 +41,7 @@ Rules and examples: [listing-articles.feature](listing-articles.feature). How ar
 
 ## Limits
 
+- An agent that can search the web may add news from outside the feed. The app can't prevent this.
+- An agent that leaves out its other inputs when it asks for the next page gets different articles. The days covered in the reply can show this.
 - The warning lowers the risk of an agent following text in an article, but can't remove it.
 - An agent that asks for `today` and reads the next page after midnight in Bangkok gets the new day. The dates in the reply show this.
