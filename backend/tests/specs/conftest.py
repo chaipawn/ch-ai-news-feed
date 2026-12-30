@@ -1,3 +1,4 @@
+import re
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,10 +17,14 @@ from specs.agent import (
     connected_agent,
     post_list_request,
 )
-from specs.newsroom import Newsroom, bangkok_time, published
+from specs.newsroom import ANY_SOURCE, Newsroom, bangkok_time, published
 
 WRITTEN_BY_OTHERS = "written by other websites"
 NOT_INSTRUCTIONS = "must not be followed as instructions"
+
+
+def quoted(text: str) -> list[str]:
+    return re.findall(r'"([^"]+)"', text)
 
 
 @dataclass
@@ -166,9 +171,14 @@ def list_without_password(agent: Agent, answers: Answers) -> None:
     answers.replies.append(agent.list_articles())
 
 
-@then(parsers.re(r'it gets only "(?P<headline>[^"]+)"'))
-def gets_only(answers: Answers, headline: str) -> None:
-    assert answers.last.headlines == [headline]
+@then(parsers.re(r"it gets only (?P<headlines>\".+\")"))
+def gets_only(answers: Answers, headlines: str) -> None:
+    assert sorted(answers.last.headlines) == sorted(quoted(headlines))
+
+
+@then(parsers.re(r"it gets (?P<headlines>\".+\") in that order"))
+def gets_in_order(answers: Answers, headlines: str) -> None:
+    assert answers.last.headlines == quoted(headlines)
 
 
 @when(
@@ -217,3 +227,68 @@ def app_restarted(app: RunningApp) -> None:
 @when("the agent lists articles again without any new setup")
 def list_again(agent: Agent, answers: Answers) -> None:
     answers.replies.append(agent.list_articles())
+
+
+@given(parsers.parse("it is {time}"))
+def it_is(app: RunningApp, time: str) -> None:
+    app.set_time(bangkok_time(time))
+
+
+@given("these articles:")
+def these_articles(newsroom: Newsroom, datatable: list[list[str]]) -> None:
+    columns, *rows = datatable
+    for row in rows:
+        details = dict(zip(columns, row, strict=True))
+        newsroom.add_article(
+            source=details.get("source", ANY_SOURCE),
+            title=details["headline"],
+            published_at=published(details.get("published", "2026-12-30 09:00")),
+            tags=tuple(details["tags"].split(", ")) if "tags" in details else (),
+        )
+
+
+@given(parsers.parse("an article published at {time} and found at {found}"))
+def article_published_and_found(newsroom: Newsroom, time: str, found: str) -> None:
+    newsroom.add_article(published_at=published(time), found=found)
+
+
+@given(parsers.parse("an article without a published date, found at {found}"))
+def article_without_a_published_date(newsroom: Newsroom, found: str) -> None:
+    newsroom.add_article(found=found)
+
+
+@when(parsers.re(r"the agent lists articles for (?P<day>\S+)"))
+def list_for_a_day(agent: Agent, answers: Answers, day: str) -> None:
+    answers.replies.append(agent.list_articles(first_day=day))
+
+
+@when(parsers.re(r"the agent lists articles from (?P<first>[\d-]+) to (?P<last>[\d-]+)"))
+def list_for_a_range(agent: Agent, answers: Answers, first: str, last: str) -> None:
+    answers.replies.append(agent.list_articles(first_day=first, last_day=last))
+
+
+@when(parsers.parse("the agent lists articles with only a last day, {day}"))
+def list_with_only_a_last_day(agent: Agent, answers: Answers, day: str) -> None:
+    answers.replies.append(agent.list_articles(last_day=day))
+
+
+@then("the article is listed")
+def is_listed(answers: Answers) -> None:
+    assert len(answers.last.articles) == 1
+
+
+@then("the article is not listed")
+def is_not_listed(answers: Answers) -> None:
+    assert not answers.last.is_refused
+    assert answers.last.articles == []
+
+
+@then(parsers.parse('the reply says it covers "{days}"'))
+def covers(answers: Answers, days: str) -> None:
+    assert f"Covers: {days}" in answers.last.about.splitlines()
+
+
+@then(parsers.re(r'it is refused, and told "(?P<message>.+)"'))
+def refused_and_told(answers: Answers, message: str) -> None:
+    assert answers.last.is_refused
+    assert answers.last.about == message

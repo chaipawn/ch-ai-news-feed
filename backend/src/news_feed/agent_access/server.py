@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.exceptions import MCPError
@@ -12,20 +13,25 @@ from mcp_types import (
     Tool,
     ToolAnnotations,
 )
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from news_feed.agent_access.days import to_days
+from news_feed.agent_access.inputs import Inputs
 from news_feed.agent_access.reply import WARNING, reply_parts
-from news_feed.articles import ArticleQuery, Articles
+from news_feed.articles import ArticleQuery, Articles, InvalidQueryError
 
 LIST_ARTICLES = Tool(
     name="list_articles",
     description=f"List the news articles the user has collected, newest first. {WARNING}",
-    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    input_schema=Inputs.model_json_schema(),
     annotations=ToolAnnotations(read_only_hint=True),
 )
 
 
-def create_agent_server(articles_of_app: Callable[[], Articles]) -> Server:
+def create_agent_server(
+    articles_of_app: Callable[[], Articles], now: Callable[[], datetime]
+) -> Server:
     async def list_tools(
         context: ServerRequestContext, params: PaginatedRequestParams | None
     ) -> ListToolsResult:
@@ -36,14 +42,33 @@ def create_agent_server(articles_of_app: Callable[[], Articles]) -> Server:
     ) -> CallToolResult:
         if params.name != LIST_ARTICLES.name:
             raise MCPError(INVALID_PARAMS, f"There is no tool called {params.name}.")
-        page = await run_in_threadpool(articles_of_app().list_articles, ArticleQuery())
-        return CallToolResult(
-            content=[TextContent(type="text", text=part) for part in reply_parts(page)]
-        )
+        try:
+            parts = await run_in_threadpool(_list, articles_of_app(), params.arguments or {}, now())
+        except ValidationError as error:
+            first = error.errors()[0]
+            return _result([f"{first['loc'][0]}: {first['msg']}"], is_refused=True)
+        except InvalidQueryError as error:
+            return _result([str(error)], is_refused=True)
+        return _result(parts, is_refused=False)
 
     return Server(
         "news-feed",
         instructions=f"News articles the user has collected from other websites. {WARNING}",
         on_list_tools=list_tools,
         on_call_tool=call_tool,
+    )
+
+
+def _list(articles: Articles, arguments: Mapping[str, object], now: datetime) -> list[str]:
+    inputs = Inputs.model_validate(arguments)
+    days = to_days(inputs.first_day, inputs.last_day, now)
+    page = articles.list_articles(
+        ArticleQuery(since=days.since if days else None, until=days.until if days else None)
+    )
+    return reply_parts(page, days)
+
+
+def _result(parts: list[str], is_refused: bool) -> CallToolResult:
+    return CallToolResult(
+        content=[TextContent(type="text", text=part) for part in parts], is_error=is_refused
     )

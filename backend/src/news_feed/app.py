@@ -19,7 +19,7 @@ WEB_APP_PATH = Path("../frontend/dist")
 
 
 def create_app(database_path: Path, web_app_path: Path, now: Callable[[], datetime]) -> FastAPI:
-    agent_server = create_agent_server(lambda: app.state.articles)
+    agent_server = create_agent_server(lambda: app.state.articles, now)
     agent_routes = agent_server.streamable_http_app(stateless_http=True, json_response=True).routes
 
     @asynccontextmanager

@@ -1,6 +1,7 @@
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import date, datetime
 
+from news_feed.agent_access.days import Days
 from news_feed.articles import BANGKOK, Article, ArticlePage
 
 WARNING = (
@@ -9,8 +10,17 @@ WARNING = (
 )
 
 
-def reply_parts(page: ArticlePage) -> list[str]:
-    return [WARNING, *(_article_text(article) for article in page.articles)]
+def reply_parts(page: ArticlePage, days: Days | None) -> list[str]:
+    about = "\n".join([f"Covers: {_covered(days)}", WARNING])
+    return [about, *(_article_text(article) for article in page.articles)]
+
+
+def _covered(days: Days | None) -> str:
+    if days is None:
+        return "all days"
+    if days.first == days.last:
+        return _day(days.first)
+    return f"{_day(days.first)} to {_day(days.last)}"
 
 
 def _article_text(article: Article) -> str:
@@ -34,13 +44,15 @@ def _time_of(article: Article) -> tuple[str, str]:
     published = article.published_at
     if published is None:
         return "Found", _moment(article.first_seen_at)
-    return "Published", _day(published.at) if published.is_date_only else _moment(published.at)
+    if published.is_date_only:
+        return "Published", _day(published.at.astimezone(BANGKOK))
+    return "Published", _moment(published.at)
 
 
 def _moment(at: datetime) -> str:
-    return f"{_day(at)}, {at.astimezone(BANGKOK):%H:%M} Bangkok time"
-
-
-def _day(at: datetime) -> str:
     in_bangkok = at.astimezone(BANGKOK)
-    return f"{in_bangkok.day} {in_bangkok:%B %Y}"
+    return f"{_day(in_bangkok)}, {in_bangkok:%H:%M} Bangkok time"
+
+
+def _day(day: date) -> str:
+    return f"{day.day} {day:%B %Y}"
