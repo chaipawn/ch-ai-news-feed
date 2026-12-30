@@ -1,0 +1,3 @@
+CREATE TABLE article_links (
+    link TEXT PRIMARY KEY
+) STRICT, WITHOUT ROWID;

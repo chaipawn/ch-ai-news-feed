@@ -1,0 +1,8 @@
+packages: []
+
+allowBuilds:
+  esbuild: true
+  msw: false
+
+overrides:
+  "openapi-typescript>typescript:peer": "^6"
