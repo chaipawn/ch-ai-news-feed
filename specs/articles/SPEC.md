@@ -14,6 +14,7 @@ Other modules import only from `news_feed.articles`.
 | `list_sources()` | Returns every source, by name |
 | `unseen(links)` | Returns the links that no saved article was found under |
 | `save(source_id, articles)` | Saves the new articles and returns how many were added |
+| `newest_found_at()` | Returns when the newest article was found, or nothing when none are saved |
 | `list_articles(query)` | Returns one `ArticlePage`: the articles, and `next_cursor` if there are more |
 
 | Endpoint | Does |
@@ -25,6 +26,7 @@ Raw metadata is saved, but neither the interface nor the API returns it.
 
 ## The app
 
+- The same process serves AI agents at `/mcp`. See [agent access](../agent-access/SPEC.md).
 - One process serves the web app at `/` and the API under `/api`. `docker compose up` starts it at `http://localhost:8000`, published on `127.0.0.1` only.
 - The database is `data/news-feed.db` in the folder the app is run from. In Docker it is in a volume, which `docker compose down -v` deletes.
 - Migrations are numbered SQL files, applied in order at startup. Each one runs in a transaction with its version number. If one fails, the app doesn't start.
@@ -51,7 +53,7 @@ Articles with the same sort time are ordered by id, the last saved first.
 
 ## Listing and searching
 
-- Filters are source, tag and time range, and they work together. A tag must match one of the article's tags or its section exactly.
+- Filters are sources, tag and time range, and they work together. The API takes one source. A tag must match one of the article's tags or its section exactly.
 - The time range uses the sort time. It includes `since` and excludes `until`. Times need an offset.
 - Every word of the search text must be in the title, excerpt, tags or section. Upper and lower case are the same for English. Words can be parts of longer words.
 - Search text is always plain text, never search syntax, and at most 500 characters.
@@ -77,6 +79,7 @@ Articles with the same sort time are ordered by id, the last saved first.
 |---|---|
 | Remember every link of an article | `sources` knows only the link before fetching. Without this, an article with a different canonical link would be fetched on every refresh |
 | `trigram` search index, and `LIKE` for words under 3 characters | SQLite's default tokenizer found none of 6 Thai queries, and `trigram` can't match shorter words |
+| Each page marker (cursor) has a checksum | An agent may copy a marker wrongly. Without a checksum, some wrong markers would skip or repeat articles |
 | Page by sort time and id, not by offset | Articles saved between pages can't cause a skip or a repeat |
 | Raw metadata in its own table | It can be 64 KB per article, and listing never needs it |
 | Tags as JSON in the article row | Fast enough with 100,000 articles, so a tag table isn't needed |

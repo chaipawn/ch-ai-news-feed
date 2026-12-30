@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 DEFAULT_LIMIT = 30
+MAX_LIMIT = 100
 
 
 class InvalidArticleError(ValueError):
@@ -10,6 +11,10 @@ class InvalidArticleError(ValueError):
 
 
 class InvalidQueryError(ValueError):
+    pass
+
+
+class InvalidCursorError(InvalidQueryError):
     pass
 
 
@@ -67,7 +72,7 @@ class Article:
 
 @dataclass(frozen=True)
 class ArticleQuery:
-    source_id: int | None = None
+    source_ids: tuple[int, ...] | None = None
     text: str = ""
     tag: str | None = None
     since: datetime | None = None

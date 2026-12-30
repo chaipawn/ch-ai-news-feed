@@ -166,7 +166,7 @@ def test_searches_together_with_filters(articles: Articles) -> None:
     )
     articles.save(2, [article("budget three", tags=("Tech",))])
 
-    page = articles.list_articles(ArticleQuery(text="budget", tag="Tech", source_id=SOURCE.id))
+    page = articles.list_articles(ArticleQuery(text="budget", tag="Tech", source_ids=(SOURCE.id,)))
 
     assert [article.title for article in page.articles] == ["budget one"]
 

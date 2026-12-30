@@ -12,7 +12,7 @@ Settings for the specbyex skills. Run every command from the repository root.
 
 - Specs: `specs/<feature>/`
 - Step definitions: `backend/tests/specs/conftest.py`, and modules it imports
-- Write steps as normal functions, and run async code inside them with `asyncio.Runner`. `pytest-bdd` doesn't await `async def` steps. The `filterwarnings` in `backend/pyproject.toml` make such a step fail instead of passing without running.
+- Write steps as normal functions, and run async code inside them through the `portal` fixture, which can keep an agent connected between steps. `pytest-bdd` doesn't await `async def` steps. The `filterwarnings` in `backend/pyproject.toml` make such a step fail instead of passing without running.
 
 ## Workflow
 

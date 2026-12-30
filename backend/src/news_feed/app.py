@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
 
 from news_feed import articles
+from news_feed.agent_access import create_agent_server
 from news_feed.articles import Articles, InvalidQueryError
 from news_feed.database import Database
 from news_feed.errors import error_response
@@ -18,18 +19,23 @@ WEB_APP_PATH = Path("../frontend/dist")
 
 
 def create_app(database_path: Path, web_app_path: Path, now: Callable[[], datetime]) -> FastAPI:
+    agent_server = create_agent_server(lambda: app.state.articles, now)
+    agent_routes = agent_server.streamable_http_app(stateless_http=True, json_response=True).routes
+
     @asynccontextmanager
-    async def open_database(app: FastAPI) -> AsyncGenerator[None]:
+    async def start(app: FastAPI) -> AsyncGenerator[None]:
         database_path.parent.mkdir(parents=True, exist_ok=True)
         app.state.articles = Articles(Database(database_path), now)
-        yield
+        async with agent_server.session_manager.run():
+            yield
 
-    app = FastAPI(title="News feed", lifespan=open_database)
+    app = FastAPI(title="News feed", lifespan=start)
     app.add_middleware(RequestChecks)
     app.add_exception_handler(RequestValidationError, _explain_invalid_value)
     app.add_exception_handler(InvalidQueryError, _explain_invalid_query)
     app.include_router(articles.router)
     app.mount("/api", error_response(404, "not_found", "There is nothing at this API address."))
+    app.router.routes.extend(agent_routes)
     app.frontend("/", directory=web_app_path, fallback=None, check_dir=False)
     return app
 

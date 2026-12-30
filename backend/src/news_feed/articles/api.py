@@ -27,7 +27,7 @@ def list_articles(
 ) -> ArticlePage:
     return articles.list_articles(
         ArticleQuery(
-            source_id=source,
+            source_ids=None if source is None else (source,),
             tag=tag,
             since=since,
             until=until,

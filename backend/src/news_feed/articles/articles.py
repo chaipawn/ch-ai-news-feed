@@ -6,6 +6,7 @@ from datetime import datetime
 from news_feed.articles.cursors import Position, to_cursor
 from news_feed.articles.links import comparable_link, is_web_link
 from news_feed.articles.models import (
+    MAX_LIMIT,
     Article,
     ArticleIdentity,
     ArticlePage,
@@ -19,8 +20,6 @@ from news_feed.articles.models import (
 from news_feed.articles.search import condition_for, searchable_text
 from news_feed.articles.sort_time import sort_time, time_as_text
 from news_feed.database import Database
-
-MAX_LIMIT = 100
 
 
 class Articles:
@@ -67,6 +66,11 @@ class Articles:
             articles=tuple(_to_article(row) for row in listed),
             next_cursor=to_cursor(_position_of(listed[-1])) if has_more else None,
         )
+
+    def newest_found_at(self) -> datetime | None:
+        with self._database.transaction() as connection:
+            (found_at,) = connection.execute("SELECT max(first_seen_at) FROM articles").fetchone()
+        return datetime.fromisoformat(found_at) if found_at else None
 
     def _rows_for(self, query: ArticleQuery) -> list[sqlite3.Row]:
         condition = condition_for(query)
