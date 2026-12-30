@@ -18,7 +18,8 @@ from starlette.concurrency import run_in_threadpool
 
 from news_feed.agent_access.days import to_days
 from news_feed.agent_access.inputs import Inputs
-from news_feed.agent_access.reply import WARNING, reply_parts
+from news_feed.agent_access.reply import WARNING, nothing_matches, reply_parts
+from news_feed.agent_access.sources import ids_of_source
 from news_feed.articles import ArticleQuery, Articles, InvalidQueryError
 
 LIST_ARTICLES = Tool(
@@ -63,9 +64,17 @@ def _list(articles: Articles, arguments: Mapping[str, object], now: datetime) ->
     inputs = Inputs.model_validate(arguments)
     days = to_days(inputs.first_day, inputs.last_day, now)
     page = articles.list_articles(
-        ArticleQuery(since=days.since if days else None, until=days.until if days else None)
+        ArticleQuery(
+            source_ids=ids_of_source(inputs.source, articles.list_sources()),
+            text=inputs.search,
+            since=days.since if days else None,
+            until=days.until if days else None,
+        )
     )
-    return reply_parts(page, days)
+    if page.articles:
+        return reply_parts(page, days)
+    has_other_choices = bool(inputs.source or inputs.search)
+    return [nothing_matches(days, has_other_choices, articles.newest_found_at())]
 
 
 def _result(parts: list[str], is_refused: bool) -> CallToolResult:

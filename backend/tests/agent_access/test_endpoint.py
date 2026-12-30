@@ -1,28 +1,7 @@
-from typing import Any
-
 import httpx
 import pytest
 
-
-async def call(client: httpx.AsyncClient, tool: str, **inputs: str | int) -> dict[str, Any]:
-    response = await client.post(
-        "/mcp",
-        headers={"Accept": "application/json, text/event-stream"},
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": tool, "arguments": inputs},
-        },
-    )
-    return response.json()
-
-
-async def refusal(client: httpx.AsyncClient, **inputs: str | int) -> str:
-    result = (await call(client, "list_articles", **inputs))["result"]
-    assert result["isError"]
-    [part] = result["content"]
-    return part["text"]
+from agent_access.calls import call, refusal
 
 
 async def test_refuses_a_tool_that_does_not_exist(client: httpx.AsyncClient) -> None:

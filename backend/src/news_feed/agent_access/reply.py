@@ -15,6 +15,20 @@ def reply_parts(page: ArticlePage, days: Days | None) -> list[str]:
     return [about, *(_article_text(article) for article in page.articles)]
 
 
+def nothing_matches(
+    days: Days | None, has_other_choices: bool, newest_found_at: datetime | None
+) -> str:
+    if newest_found_at is None:
+        return "No articles have been collected yet."
+    asked_for = "these choices" if has_other_choices else ""
+    if days:
+        asked_for += f" for {_covered(days)}" if has_other_choices else _covered(days)
+    return (
+        f"No articles match {asked_for}."
+        f" The newest article was found on {_moment(newest_found_at)}."
+    )
+
+
 def _covered(days: Days | None) -> str:
     if days is None:
         return "all days"

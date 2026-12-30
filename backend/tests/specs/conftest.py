@@ -292,3 +292,69 @@ def covers(answers: Answers, days: str) -> None:
 def refused_and_told(answers: Answers, message: str) -> None:
     assert answers.last.is_refused
     assert answers.last.about == message
+
+
+@given(parsers.re(r'an article "(?P<headline>[^"]+)" from "(?P<source>[^"]+)"'))
+def article_from(newsroom: Newsroom, headline: str, source: str) -> None:
+    newsroom.add_article(source=source, title=headline)
+
+
+@given(parsers.re(r'an article "(?P<headline>[^"]+)" from another source called "(?P<name>[^"]+)"'))
+def article_from_a_namesake(newsroom: Newsroom, headline: str, name: str) -> None:
+    newsroom.add_article(source_id=newsroom.add_source(name), title=headline)
+
+
+@given(parsers.re(r'the sources "(?P<one>[^"]+)" and "(?P<other>[^"]+)"'))
+def sources(newsroom: Newsroom, one: str, other: str) -> None:
+    newsroom.add_source(one)
+    newsroom.add_source(other)
+
+
+@given("there are no sources")
+@given("no articles have been collected")
+def nothing_collected(newsroom: Newsroom) -> None:
+    pass
+
+
+@given("an article")
+def any_article(newsroom: Newsroom) -> None:
+    newsroom.add_article()
+
+
+@given(parsers.parse("the newest article was published and found at {time}"))
+def newest_article(newsroom: Newsroom, time: str) -> None:
+    newsroom.add_article(published_at=published("2026-12-27 09:00"))
+    newsroom.add_article(published_at=published(time), found=time)
+
+
+@when(parsers.re(r'the agent searches for "(?P<search>[^"]+)"'))
+def search_for(agent: Agent, answers: Answers, search: str) -> None:
+    answers.replies.append(agent.list_articles(search=search))
+
+
+@when(parsers.parse('the agent searches for "{search}" in "{source}" for {day}'))
+def search_in_a_source_on_a_day(
+    agent: Agent, answers: Answers, search: str, source: str, day: str
+) -> None:
+    answers.replies.append(agent.list_articles(search=search, source=source, first_day=day))
+
+
+@when(parsers.parse("the agent searches with {length:d} characters of text"))
+def search_with_long_text(agent: Agent, answers: Answers, length: int) -> None:
+    answers.replies.append(agent.list_articles(search="a" * length))
+
+
+@when(parsers.re(r'the agent lists articles from the source "(?P<source>[^"]+)"'))
+def list_from_a_source(agent: Agent, answers: Answers, source: str) -> None:
+    answers.replies.append(agent.list_articles(source=source))
+
+
+@then(parsers.re(r'it is told "(?P<message>.+)"'))
+def told(answers: Answers, message: str) -> None:
+    assert answers.last.about == message
+
+
+@then("it is told that no articles match")
+def told_that_nothing_matches(answers: Answers) -> None:
+    assert not answers.last.is_refused
+    assert answers.last.about.startswith("No articles match")

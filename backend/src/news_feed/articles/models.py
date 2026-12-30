@@ -67,7 +67,7 @@ class Article:
 
 @dataclass(frozen=True)
 class ArticleQuery:
-    source_id: int | None = None
+    source_ids: tuple[int, ...] | None = None
     text: str = ""
     tag: str | None = None
     since: datetime | None = None

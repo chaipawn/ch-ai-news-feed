@@ -24,8 +24,9 @@ def condition_for(query: ArticleQuery) -> Condition:
         raise InvalidQueryError(f"The search text can have at most {MAX_TEXT_LENGTH} characters.")
     if words := query.text.replace("\0", " ").split():
         conditions.append(_contains_every(words))
-    if query.source_id is not None:
-        conditions.append(Condition("source_id = ?", (query.source_id,)))
+    if query.source_ids is not None:
+        places = ", ".join("?" for _ in query.source_ids)
+        conditions.append(Condition(f"source_id IN ({places})", query.source_ids))
     if query.tag is not None:
         has_tag = "(section = ? OR EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?))"
         conditions.append(Condition(has_tag, (query.tag, query.tag)))

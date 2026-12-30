@@ -68,6 +68,11 @@ class Articles:
             next_cursor=to_cursor(_position_of(listed[-1])) if has_more else None,
         )
 
+    def newest_found_at(self) -> datetime | None:
+        with self._database.transaction() as connection:
+            (found_at,) = connection.execute("SELECT max(first_seen_at) FROM articles").fetchone()
+        return datetime.fromisoformat(found_at) if found_at else None
+
     def _rows_for(self, query: ArticleQuery) -> list[sqlite3.Row]:
         condition = condition_for(query)
         with self._database.transaction() as connection:

@@ -33,13 +33,25 @@ def test_filters_by_source(articles: Articles) -> None:
     articles.save(SOURCE.id, [article("morning")])
     articles.save(OTHER_SOURCE.id, [article("evening")])
 
-    assert titles(articles, ArticleQuery(source_id=OTHER_SOURCE.id)) == ["evening"]
+    assert titles(articles, ArticleQuery(source_ids=(OTHER_SOURCE.id,))) == ["evening"]
+
+
+def test_filters_by_several_sources(articles: Articles) -> None:
+    third = SourceRef(3, "Night News")
+    articles.put_source(OTHER_SOURCE)
+    articles.put_source(third)
+    articles.save(SOURCE.id, [article("morning", NOON)])
+    articles.save(OTHER_SOURCE.id, [article("evening", NOON + ONE_HOUR)])
+    articles.save(third.id, [article("night", NOON + 2 * ONE_HOUR)])
+
+    query = ArticleQuery(source_ids=(SOURCE.id, OTHER_SOURCE.id))
+    assert titles(articles, query) == ["evening", "morning"]
 
 
 def test_finds_nothing_for_an_unknown_source(articles: Articles) -> None:
     articles.save(SOURCE.id, [article("morning")])
 
-    assert titles(articles, ArticleQuery(source_id=99)) == []
+    assert titles(articles, ArticleQuery(source_ids=(99,))) == []
 
 
 def test_filters_by_a_tag_or_the_section(articles: Articles) -> None:
@@ -114,7 +126,7 @@ def test_combines_all_filters(articles: Articles) -> None:
     )
     articles.save(OTHER_SOURCE.id, [article("wrong source", tags=("Tech",))])
 
-    query = ArticleQuery(source_id=SOURCE.id, tag="Tech", since=NOON, until=NOON + ONE_HOUR)
+    query = ArticleQuery(source_ids=(SOURCE.id,), tag="Tech", since=NOON, until=NOON + ONE_HOUR)
 
     assert titles(articles, query) == ["match"]
 
