@@ -225,6 +225,14 @@ Feature: Listing articles for an AI agent
       When the agent lists articles from 2026-12-30 to 2026-12-24
       Then it is refused, and told "The first day, 2026-12-30, is after the last day, 2026-12-24."
 
+    Scenario: A last day without a first day is refused
+      When the agent lists articles with only a last day, 2026-12-30
+      Then it is refused, and told "Give a first day as well as the last day, 2026-12-30."
+
+    Scenario: An input that doesn't exist is refused
+      When the agent lists articles with an input called "tag"
+      Then it is refused, and told "There is no input called tag. The inputs are: first_day, last_day, source, search, limit, next_page."
+
     Scenario Outline: A number of articles outside 1 to 100 is refused
       When the agent lists <number> articles
       Then it is refused, and told "The limit must be from 1 to 100, not <number>."
