@@ -12,6 +12,8 @@ Rules and examples: [listing-articles.feature](listing-articles.feature). How ar
 - A separate list of sources: an unknown source name is answered with the names that exist.
 - A tag filter: search already covers tags and sections.
 - The app deciding what counts as "business": the agent chooses by meaning.
+- Raw metadata: it is large and not useful to the agent.
+- Exact times and open-ended ranges: a range that ends `today` covers "since Monday", and each article shows its time.
 - Changing anything, such as adding a source or starting a refresh.
 - Agents on other computers or in the cloud, and passwords.
 - Telling a stopped collector from a quiet day: this needs the collection module.
@@ -21,6 +23,7 @@ Rules and examples: [listing-articles.feature](listing-articles.feature). How ar
 | Decision | Why |
 |---|---|
 | Agents connect through MCP, over HTTP, in the app's existing process | MCP is the standard way for agents to call tools, and the app stays one process with one address |
+| The agent and the feed page get articles from the same `list_articles` in `articles` | For the same filters, both give the same articles in the same order |
 | The app works out "today" and day limits in `Asia/Bangkok` | Agents often have the wrong date or time zone |
 | Sources are chosen by name, not id | People and agents say names, and an unknown id gives an empty list that looks like "no news" |
 | Article text is shown unchanged, with a warning | Hiding suspicious text would miss some, and could hide real news |
@@ -29,7 +32,7 @@ Rules and examples: [listing-articles.feature](listing-articles.feature). How ar
 ## Targets
 
 - With 100,000 articles saved, a reply with 30 articles takes under 1 second.
-- Claude Code can connect using only the app's address, and answers the question above from made-up articles.
+- Claude Code connects using the README steps alone, and answers the question above from made-up articles.
 
 ## Limits
 
