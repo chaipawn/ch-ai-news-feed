@@ -1,4 +1,8 @@
+from collections.abc import Iterable
+
 from pydantic import BaseModel, ConfigDict, Field
+
+from news_feed.articles import DEFAULT_LIMIT, MAX_LIMIT, InvalidQueryError
 
 
 class Inputs(BaseModel):
@@ -24,3 +28,18 @@ class Inputs(BaseModel):
         description="Only articles with every one of these words in the headline, paragraph, tags"
         " or section. At most 500 characters.",
     )
+    limit: int = Field(
+        default=DEFAULT_LIMIT, description=f"How many articles to list, from 1 to {MAX_LIMIT}."
+    )
+    next_page: str | None = Field(
+        default=None,
+        description="The next_page marker from the earlier reply, unchanged. Repeat the other"
+        " inputs of that request with it.",
+    )
+
+
+def refuse_unknown_inputs(names: Iterable[str]) -> None:
+    for name in names:
+        if name not in Inputs.model_fields:
+            known = ", ".join(Inputs.model_fields)
+            raise InvalidQueryError(f"There is no input called {name}. The inputs are: {known}.")

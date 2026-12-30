@@ -6,6 +6,7 @@ from datetime import datetime
 from news_feed.articles.cursors import Position, to_cursor
 from news_feed.articles.links import comparable_link, is_web_link
 from news_feed.articles.models import (
+    MAX_LIMIT,
     Article,
     ArticleIdentity,
     ArticlePage,
@@ -19,8 +20,6 @@ from news_feed.articles.models import (
 from news_feed.articles.search import condition_for, searchable_text
 from news_feed.articles.sort_time import sort_time, time_as_text
 from news_feed.database import Database
-
-MAX_LIMIT = 100
 
 
 class Articles:

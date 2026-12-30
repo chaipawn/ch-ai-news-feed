@@ -1,11 +1,12 @@
 import re
 from base64 import b64decode, urlsafe_b64encode
 from dataclasses import dataclass
+from zlib import crc32
 
-from news_feed.articles.models import InvalidQueryError
+from news_feed.articles.models import InvalidCursorError
 
 CURSOR_TEXT = re.compile(
-    r"(\d{1,18}) (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00)", flags=re.ASCII
+    r"(\d{1,18}) (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00) [0-9a-f]{8}", flags=re.ASCII
 )
 
 
@@ -16,7 +17,8 @@ class Position:
 
 
 def to_cursor(position: Position) -> str:
-    return urlsafe_b64encode(f"{position.article_id} {position.sort_time}".encode()).decode()
+    text = f"{position.article_id} {position.sort_time}"
+    return urlsafe_b64encode(f"{text} {crc32(text.encode()):08x}".encode()).decode()
 
 
 def to_position(cursor: str) -> Position:
@@ -25,6 +27,9 @@ def to_position(cursor: str) -> Position:
     except ValueError:
         text = ""
     match = CURSOR_TEXT.fullmatch(text)
-    if match is None:
-        raise InvalidQueryError("The cursor must be the next_cursor of an earlier page, unchanged.")
-    return Position(sort_time=match[2], article_id=int(match[1]))
+    position = Position(sort_time=match[2], article_id=int(match[1])) if match else None
+    if position is None or to_cursor(position) != cursor:
+        raise InvalidCursorError(
+            "The cursor must be the next_cursor of an earlier page, unchanged."
+        )
+    return position

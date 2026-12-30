@@ -1,5 +1,6 @@
 """An AI agent, as the app sees one: an MCP client that talks to the real endpoint."""
 
+import re
 from collections.abc import AsyncGenerator, Generator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -35,6 +36,11 @@ class Reply:
         return [
             dict(line.split(": ", 1) for line in article.splitlines()) for article in self.parts[1:]
         ]
+
+    @property
+    def next_page(self) -> str | None:
+        marker = re.search(r"next_page: (\S+)", self.about)
+        return marker[1] if marker else None
 
     @property
     def headlines(self) -> list[str]:

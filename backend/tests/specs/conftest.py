@@ -358,3 +358,104 @@ def told(answers: Answers, message: str) -> None:
 def told_that_nothing_matches(answers: Answers) -> None:
     assert not answers.last.is_refused
     assert answers.last.about.startswith("No articles match")
+
+
+@given(parsers.parse("{number:d} articles published on {day}"), target_fixture="oldest")
+def articles_on_a_day(newsroom: Newsroom, number: int, day: str) -> str:
+    for minute in range(number):
+        newsroom.add_article(
+            title=f"Minute {minute}",
+            published_at=published(f"{day} {9 + minute // 60:02}:{minute % 60:02}"),
+        )
+    return "Minute 0"
+
+
+@given(parsers.parse("{number:d} articles"))
+def some_articles(newsroom: Newsroom, number: int) -> None:
+    for _ in range(number):
+        newsroom.add_article()
+
+
+@given(parsers.re(r"the agent has the first page of articles for (?P<day>\S+)"))
+def first_page_of_a_day(agent: Agent, answers: Answers, day: str) -> None:
+    answers.replies.append(agent.list_articles(first_day=day))
+
+
+@given("the agent has the first page of articles")
+def first_page(agent: Agent, answers: Answers) -> None:
+    answers.replies.append(agent.list_articles())
+
+
+@given(parsers.parse("a newer article published on {day} has since been found"))
+def newer_article(newsroom: Newsroom, day: str) -> None:
+    newsroom.add_article(published_at=published(f"{day} 23:00"))
+
+
+@when(parsers.parse("the agent lists articles for {day}, page after page"))
+def list_every_page(agent: Agent, answers: Answers, day: str) -> None:
+    answers.replies.append(agent.list_articles(first_day=day))
+    while (marker := answers.last.next_page) and len(answers.replies) < 10:
+        answers.replies.append(agent.list_articles(first_day=day, next_page=marker))
+
+
+@when(parsers.parse("the agent lists {number:d} articles"))
+def list_a_number(agent: Agent, answers: Answers, number: int) -> None:
+    answers.replies.append(agent.list_articles(limit=number))
+
+
+@when("the agent asks for the next page")
+def next_page(agent: Agent, answers: Answers) -> None:
+    marker = answers.last.next_page
+    assert marker
+    answers.replies.append(agent.list_articles(first_day="2026-12-30", next_page=marker))
+
+
+@when("it asks for the next page with an altered marker")
+def altered_marker(agent: Agent, answers: Answers) -> None:
+    marker = answers.replies.pop().next_page
+    assert marker
+    for place, letter in enumerate(marker):
+        altered = marker[:place] + ("A" if letter != "A" else "B") + marker[place + 1 :]
+        answers.replies.append(agent.list_articles(next_page=altered))
+
+
+@when(parsers.parse('the agent lists articles with an input called "{name}"'))
+def list_with_an_input(agent: Agent, answers: Answers, name: str) -> None:
+    answers.replies.append(agent.list_articles(**{name: "AI"}))
+
+
+@then(
+    parsers.parse("the pages hold {first:d}, {second:d} and {third:d} articles, with none repeated")
+)
+def pages_hold(answers: Answers, first: int, second: int, third: int) -> None:
+    pages = [reply.headlines for reply in answers.replies]
+    assert [len(page) for page in pages] == [first, second, third]
+    assert len({headline for page in pages for headline in page}) == first + second + third
+
+
+@then("every page except the last says more articles remain and how to get them")
+def more_remain(answers: Answers) -> None:
+    for reply in answers.replies[:-1]:
+        assert "More articles remain." in reply.about
+        assert reply.next_page
+
+
+@then("the last page says no more articles remain")
+def none_remain(answers: Answers) -> None:
+    assert "No more articles remain." in answers.last.about
+
+
+@then(parsers.parse("it gets {number:d} articles"))
+def gets_a_number(answers: Answers, number: int) -> None:
+    assert len(answers.last.articles) == number
+
+
+@then(parsers.parse("it gets only the oldest of the {number:d} articles"))
+def gets_only_the_oldest(answers: Answers, oldest: str) -> None:
+    assert answers.last.headlines == [oldest]
+
+
+@then("it is refused, and told to use the marker from the earlier reply, unchanged")
+def told_to_use_the_marker(answers: Answers) -> None:
+    message = "next_page must be the marker from the earlier reply, unchanged."
+    assert {(reply.is_refused, reply.about) for reply in answers.replies} == {(True, message)}

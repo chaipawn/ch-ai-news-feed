@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 DEFAULT_LIMIT = 30
+MAX_LIMIT = 100
 
 
 class InvalidArticleError(ValueError):
@@ -10,6 +11,10 @@ class InvalidArticleError(ValueError):
 
 
 class InvalidQueryError(ValueError):
+    pass
+
+
+class InvalidCursorError(InvalidQueryError):
     pass
 
 

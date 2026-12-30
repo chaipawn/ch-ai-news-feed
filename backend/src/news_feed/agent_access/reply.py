@@ -11,8 +11,16 @@ WARNING = (
 
 
 def reply_parts(page: ArticlePage, days: Days | None) -> list[str]:
-    about = "\n".join([f"Covers: {_covered(days)}", WARNING])
+    about = "\n".join([f"Covers: {_covered(days)}", _remaining(page), WARNING])
     return [about, *(_article_text(article) for article in page.articles)]
+
+
+def _remaining(page: ArticlePage) -> str:
+    if page.next_cursor is None:
+        return "No more articles remain."
+    return (
+        f"More articles remain. To get them, repeat this request with next_page: {page.next_cursor}"
+    )
 
 
 def nothing_matches(

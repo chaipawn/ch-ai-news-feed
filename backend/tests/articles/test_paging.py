@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from string import ascii_letters, digits
 
 import pytest
 
@@ -95,3 +96,16 @@ def test_refuses_a_cursor_with_its_end_cut_off(articles: Articles) -> None:
     for length in range(len(cursor)):
         with pytest.raises(InvalidQueryError):
             articles.list_articles(ArticleQuery(cursor=cursor[:length]))
+
+
+def test_refuses_a_cursor_with_any_one_character_changed(articles: Articles) -> None:
+    articles.save(SOURCE.id, [article(number) for number in range(2)])
+    cursor = articles.list_articles(ArticleQuery(limit=1)).next_cursor
+    assert cursor is not None
+
+    for place, original in enumerate(cursor):
+        for letter in set(ascii_letters + digits + "-_=") - {original}:
+            with pytest.raises(InvalidQueryError):
+                articles.list_articles(
+                    ArticleQuery(cursor=cursor[:place] + letter + cursor[place + 1 :])
+                )
