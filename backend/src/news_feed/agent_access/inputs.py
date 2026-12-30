@@ -1,8 +1,16 @@
 from collections.abc import Iterable
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic_core import PydanticKnownError
 
 from news_feed.articles import DEFAULT_LIMIT, MAX_LIMIT, InvalidQueryError
+
+
+def _refuse_true_and_false(value: object) -> object:
+    if isinstance(value, bool):
+        raise PydanticKnownError("int_type")
+    return value
 
 
 class Inputs(BaseModel):
@@ -28,7 +36,7 @@ class Inputs(BaseModel):
         description="Only articles with every one of these words in the headline, paragraph, tags"
         " or section. At most 500 characters.",
     )
-    limit: int = Field(
+    limit: Annotated[int, BeforeValidator(_refuse_true_and_false)] = Field(
         default=DEFAULT_LIMIT, description=f"How many articles to list, from 1 to {MAX_LIMIT}."
     )
     next_page: str | None = Field(

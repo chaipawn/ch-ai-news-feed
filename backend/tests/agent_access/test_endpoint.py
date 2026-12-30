@@ -25,3 +25,17 @@ async def test_refuses_a_day_too_early_to_search(client: httpx.AsyncClient) -> N
 
 async def test_says_which_input_has_the_wrong_type(client: httpx.AsyncClient) -> None:
     assert await refusal(client, first_day=5) == "first_day: Input should be a valid string"
+
+
+@pytest.mark.parametrize("limit", [True, False])
+async def test_refuses_a_limit_of_true_or_false(client: httpx.AsyncClient, limit: bool) -> None:
+    assert await refusal(client, limit=limit) == "limit: Input should be a valid integer"
+
+
+@pytest.mark.parametrize("limit", ["5", 5.0])
+async def test_accepts_a_whole_number_written_another_way(
+    client: httpx.AsyncClient, limit: str | float
+) -> None:
+    answer = await call(client, "list_articles", limit=limit)
+
+    assert not answer["result"].get("isError")

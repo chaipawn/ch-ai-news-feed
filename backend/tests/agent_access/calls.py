@@ -3,7 +3,7 @@ from typing import Any
 import httpx
 
 
-async def call(client: httpx.AsyncClient, tool: str, **inputs: str | int) -> dict[str, Any]:
+async def call(client: httpx.AsyncClient, tool: str, **inputs: str | float) -> dict[str, Any]:
     response = await client.post(
         "/mcp",
         headers={"Accept": "application/json, text/event-stream"},
@@ -17,12 +17,12 @@ async def call(client: httpx.AsyncClient, tool: str, **inputs: str | int) -> dic
     return response.json()
 
 
-async def text_of_only_part(client: httpx.AsyncClient, **inputs: str | int) -> str:
+async def text_of_only_part(client: httpx.AsyncClient, **inputs: str | float) -> str:
     [part] = (await call(client, "list_articles", **inputs))["result"]["content"]
     return part["text"]
 
 
-async def refusal(client: httpx.AsyncClient, **inputs: str | int) -> str:
+async def refusal(client: httpx.AsyncClient, **inputs: str | float) -> str:
     result = (await call(client, "list_articles", **inputs))["result"]
     assert result["isError"]
     [part] = result["content"]
